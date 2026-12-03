@@ -1027,9 +1027,25 @@ function toArray(r){
   if(r.items && Array.isArray(r.items)) return r.items;
   return [];
 }
+// Listas paginadas: si el server avisa que hay más páginas (meta.pages > 1) y quien llama no
+// pidió una página puntual, trae las que faltan. Sin esto, las precargas con limit=500 (Caja,
+// Modificación de stock, Ventas, Compras...) cortaban en el producto 500 por orden alfabético
+// y en un tenant con más productos (tantien 559, Entizne 1000+) los últimos no aparecían en
+// ningún buscador (ej. "Yogurt").
 async function apiList(url){
   var r = await apiGet(url);
-  return toArray(r);
+  var arr = toArray(r);
+  var pages = r && r.meta && Number(r.meta.pages) || 1;
+  var lim = +((url.match(/[?&]limit=(\d+)/)||[])[1]||0);
+  // Solo precargas "traé todo" (limit grande); los autocompletar (limit=15/40) quedan como estaban.
+  if(pages > 1 && lim >= 200 && !/[?&]page=/.test(url) && Array.isArray(r.data)){
+    pages = Math.min(pages, 40);
+    var sep = url.indexOf('?') >= 0 ? '&' : '?';
+    var resto = [];
+    for(var p = 2; p <= pages; p++) resto.push(apiGet(url + sep + 'page=' + p).then(toArray));
+    (await Promise.all(resto)).forEach(function(a){ arr = arr.concat(a); });
+  }
+  return arr;
 }
 async function apiPost(url, body){
   var res = await fetch(url, { method:'POST', headers:{'Content-Type':'application/json','Authorization':'Bearer '+getToken()}, body: JSON.stringify(body) });
