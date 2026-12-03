@@ -8,6 +8,7 @@ import bcrypt from 'bcryptjs'
 import * as XLSX from 'xlsx'
 import { prisma } from '../../lib/prisma.js'
 import { resolverSucursalStock, moverStock } from '../../lib/stock.js'
+import { movimientosDeCaja } from '../../lib/cajaMovimientos.js'
 
 const abrirSchema = z.object({
   sucursalId: z.string(),
@@ -233,9 +234,13 @@ export default async function cajaRoutes(fastify) {
     }, {})
 
     // Efectivo esperado = lo que abrió el turno + ventas en efectivo - devoluciones en efectivo
-    // (las NC ya están cargadas como montos negativos, así que suman solas al total de EFECTIVO).
+    // (las NC ya están cargadas como montos negativos, así que suman solas al total de EFECTIVO)
+    // + cobros/ingresos que entraron a ESTA caja − gastos/pagos/compras que salieron de ella.
+    // Antes los movimientos "desde caja" se guardaban con cajaSesionId pero el cierre los ignoraba:
+    // cada gasto pagado con plata del cajón aparecía como faltante (tantien, dic-2026).
     const efectivoVentas = totalesPorMedioPago.EFECTIVO || 0
-    const efectivoEsperado = Number(sesion.montoApertura) + efectivoVentas
+    const movimientosCaja = await movimientosDeCaja(req.tenantId, sesion.id)
+    const efectivoEsperado = Math.round((Number(sesion.montoApertura) + efectivoVentas + movimientosCaja.neto) * 100) / 100
     const diferencia = Math.round((body.data.montoCierreDeclarado - efectivoEsperado) * 100) / 100
 
     const umbralRaw = await getKv(req.tenantId, 'caja.umbralDiferencia')
@@ -265,6 +270,7 @@ export default async function cajaRoutes(fastify) {
 
     return {
       ...sesionCerrada,
+      movimientosCaja,
       cantTickets: tickets.length,
       totalVendido: tickets.reduce((s, t) => s + Number(t.total), 0),
       tickets,
@@ -408,6 +414,6 @@ export default async function cajaRoutes(fastify) {
       },
     })
     if (!sesion) return reply.status(404).send({ error: 'not_found', message: 'Sesión de caja no encontrada.' })
-    return sesion
+    return { ...sesion, movimientosCaja: await movimientosDeCaja(req.tenantId, sesion.id) }
   })
 }

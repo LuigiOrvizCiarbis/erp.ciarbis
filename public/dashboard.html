@@ -11282,6 +11282,22 @@ async function pos_cerrar_caja(){
     openModal(pos_reporte_cierre_html(r));
   } else showToast(r.message||'Error al cerrar caja','danger');
 }
+// Cómo se llega al efectivo esperado: apertura + ventas en efectivo + lo que entró a la caja
+// (cobros cta cte, ingresos) − lo que salió (gastos, pagos a proveedor, compras pagadas con caja).
+// Cierres anteriores a V2.111.1 no traen movimientosCaja → no se muestra (su esperado era otro).
+function caja_desglose_esperado_html(r){
+  var m=r.movimientosCaja; if(!m) return '';
+  var efvo=Number((r.totalesPorMedioPago||{}).EFECTIVO||0);
+  var fila=function(lbl,v,signo){ if(!v) return ''; return '<div style="display:flex;justify-content:space-between;padding:2px 0;font-size:12px;color:var(--text2)"><span>'+lbl+'</span><span>'+(signo<0?'− ':'+ ')+fmtPesoCaja(v)+'</span></div>'; };
+  var cuerpo='<div style="display:flex;justify-content:space-between;padding:2px 0;font-size:12px;color:var(--text2)"><span>Apertura</span><span>'+fmtPesoCaja(r.montoApertura||0)+'</span></div>'
+    +fila('Ventas en efectivo',efvo,1)
+    +fila('Cobros de cta. cte. a caja',m.cobrosCtaCte,1)
+    +fila('Ingresos a caja',m.ingresos,1)
+    +fila('Gastos pagados con caja',m.gastos,-1)
+    +fila('Pagos a proveedor con caja',m.pagosProveedor,-1)
+    +fila('Compras pagadas con caja',m.compras,-1);
+  return '<div style="border-bottom:1px dashed var(--border);margin-bottom:6px;padding-bottom:6px">'+cuerpo+'</div>';
+}
 function pos_reporte_cierre_html(r){
   var dif=Number(r.diferencia||0);
   var difColor = dif===0?'var(--text2)':dif>0?'var(--green)':'var(--red)';
@@ -11293,6 +11309,7 @@ function pos_reporte_cierre_html(r){
       +(r.montoCierreDeclarado!=null?'<div style="margin-top:6px;color:var(--text2);font-size:13px">Efectivo declarado: '+fmtPesoCaja(r.montoCierreDeclarado)+'</div>':'<div style="margin-top:6px;color:var(--text2);font-size:13px">Efectivo en caja: no informado.</div>')
       +'</div>'
     : '<div style="background:var(--surface2);border-radius:10px;padding:14px;margin-bottom:16px">'
+      +caja_desglose_esperado_html(r)
       +'<div style="display:flex;justify-content:space-between;padding:4px 0;font-size:13px"><span>Efectivo esperado</span><span>'+fmtPesoCaja(r.efectivoEsperado)+'</span></div>'
       +'<div style="display:flex;justify-content:space-between;padding:4px 0;font-size:13px"><span>Efectivo contado</span><span>'+fmtPesoCaja(r.montoCierreDeclarado)+'</span></div>'
       +'<div style="display:flex;justify-content:space-between;padding:8px 0 0;margin-top:6px;border-top:1px solid var(--border);font-weight:700"><span>'+difLabel+'</span><span style="color:'+difColor+'">'+fmtPesoCaja(Math.abs(dif))+'</span></div>'

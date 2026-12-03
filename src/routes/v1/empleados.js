@@ -10,6 +10,7 @@ import bcrypt from 'bcryptjs'
 import * as XLSX from 'xlsx'
 import { prisma } from '../../lib/prisma.js'
 import { registrarAuditoria } from '../../lib/auditoria.js'
+import { movimientosDeCaja } from '../../lib/cajaMovimientos.js'
 import { tituloCase } from '../../lib/textUtils.js'
 
 const empleadoSchema = z.object({
@@ -257,10 +258,18 @@ export default async function empleadosRoutes(fastify) {
         const monto = body.data.cerrarCajaMonto
         const tickets = await tx.ticket.findMany({
           where: { cajaSesionId: cajaAbierta.id, tenantId: req.tenantId, estado: 'EMITIDO' },
-          select: { medioPago: true, total: true },
+          select: { medioPago: true, total: true, pagosSplit: true },
         })
-        const efectivoVentas = tickets.reduce((s, t) => s + (t.medioPago === 'EFECTIVO' ? Number(t.total) : 0), 0)
-        const efectivoEsperado = Number(cajaAbierta.montoApertura) + efectivoVentas
+        // Mismo criterio que POST /caja/:id/cerrar: pago dividido cuenta solo su pierna en efectivo,
+        // y suma/resta lo que entró o salió de la caja por gastos, pagos, cobros, etc.
+        const efectivoVentas = tickets.reduce((s, t) => {
+          if (Array.isArray(t.pagosSplit) && t.pagosSplit.length) {
+            return s + t.pagosSplit.reduce((a, p) => a + (p.medioPago === 'EFECTIVO' ? Number(p.monto) : 0), 0)
+          }
+          return s + (t.medioPago === 'EFECTIVO' ? Number(t.total) : 0)
+        }, 0)
+        const movCaja = await movimientosDeCaja(req.tenantId, cajaAbierta.id)
+        const efectivoEsperado = Math.round((Number(cajaAbierta.montoApertura) + efectivoVentas + movCaja.neto) * 100) / 100
         cajaCerrada = await tx.cajaSesion.update({
           where: { id: cajaAbierta.id },
           data: {
