@@ -919,11 +919,11 @@ body.ia-on #soporte-chat-panel{bottom:144px}
       <div class="sidebar-version">
         <div class="sidebar-version-full">
           <div style="opacity:.75">Powered by BIMS ERP</div>
-          <div>V2.112.0</div>
+          <div>V2.112.1</div>
         </div>
         <div class="sidebar-version-mini">
           <div>CIARBIS©</div>
-          <div>V2.112.0</div>
+          <div>V2.112.1</div>
         </div>
       </div>
     </div>
@@ -7551,6 +7551,7 @@ async function pago_cliente_guardar(id){
   var monto=+document.getElementById('pc-monto').value;
   if(!monto||monto<=0){ showToast('Monto inválido','danger'); return; }
   var fp=fp_selector_valor('pc-fp');
+  if(!fp.formaPago){ showToast('Elegí la forma de pago: Caja, Fondo o Transferencia Dueño.','danger'); return; }
   if(fp.formaPago==='CAJA' && !fp.cajaSesionId){ showToast('No hay caja abierta para cobrar','danger'); return; }
   var r=await apiPost('/api/v1/clientes/'+id+'/pago',{
     monto:monto, formaPago:fp.formaPago, cajaSesionId:fp.cajaSesionId,
@@ -8551,6 +8552,7 @@ async function pago_proveedor_guardar(id){
   var monto=+document.getElementById('pp-monto').value;
   if(!monto||monto<=0){ showToast('Monto inválido','danger'); return; }
   var fp=fp_selector_valor('pp-fp');
+  if(!fp.formaPago){ showToast('Elegí la forma de pago: Caja, Fondo o Transferencia Dueño.','danger'); return; }
   if(fp.formaPago==='CAJA' && !fp.cajaSesionId){ showToast('No hay caja abierta para pagar','danger'); return; }
   var r=await apiPost('/api/v1/proveedores/'+id+'/pago',{
     monto:monto, formaPago:fp.formaPago, cajaSesionId:fp.cajaSesionId,
@@ -8688,7 +8690,8 @@ async function oc_guardar(){
   var fp={formaPago:undefined,cajaSesionId:undefined};
   if(!ctaCte){
     fp=fp_selector_valor('oc-fp-wrap');
-    if(fp.formaPago==='CAJA' && !fp.cajaSesionId){ showToast('No hay caja abierta para pagar','danger'); return; }
+    if(!fp.formaPago){ showToast('Elegí la forma de pago: Caja, Fondo o Transferencia Dueño.','danger'); return; }
+  if(fp.formaPago==='CAJA' && !fp.cajaSesionId){ showToast('No hay caja abierta para pagar','danger'); return; }
   }
   var r=await apiPost('/api/v1/ordenes-compra',{
     proveedorId: pvId,
@@ -10627,7 +10630,10 @@ window._fpSel={};
 async function fp_selector_init(containerId, opts){
   opts=opts||{};
   var esAdmin=currentUser.rol==='admin';
-  var st=window._fpSel[containerId]={forma:opts.forma||'CAJA', cajaSesionId:null, cajasAbiertas:[], saldoFondo:null, saldoTransferencia:null,
+  // Sin forma por defecto para el admin (dic-2026: el default "Caja" hizo que gastos y cobros
+  // pagados con Fondo/transferencia quedaran atados a la caja y descuadraran los arqueos).
+  // Un vendedor solo puede usar Caja, así que a él se le deja elegida.
+  var st=window._fpSel[containerId]={forma:opts.forma||(esAdmin?'':'CAJA'), cajaSesionId:null, cajasAbiertas:[], saldoFondo:null, saldoTransferencia:null,
     puedeDividir:!!opts.dividir && esAdmin, dividido:false, partes:[{forma:'CAJA',monto:''},{forma:'FONDO',monto:''}], cajaActualId:opts.cajaSesionId||null};
   var miCaja=await apiGet('/api/v1/caja/actual').catch(function(){return null;});
   if(esAdmin){
@@ -10660,7 +10666,8 @@ function fp_selector_render(containerId){
     fp_parte_suma_render(containerId);
   } else {
     cont.innerHTML='<label>Forma de pago</label>'
-      +'<select id="'+containerId+'-forma" onchange="fp_selector_cambiar(\''+containerId+'\')">'+opcionesDe(st.forma)+'</select>'
+      +'<select id="'+containerId+'-forma" onchange="fp_selector_cambiar(\''+containerId+'\')"'+(st.forma?'':' style="border-color:var(--accent)"')+'>'
+      +(st.forma?'':'<option value="" selected disabled>— Elegí de dónde sale / entra la plata —</option>')+opcionesDe(st.forma)+'</select>'
       +(st.puedeDividir?'<div style="font-size:12px;margin-top:4px"><a href="#" style="color:var(--accent)" onclick="fp_dividir(\''+containerId+'\',true);return false">➗ Dividir pago (ej: parte caja y parte fondo)</a></div>':'')
       +'<div id="'+containerId+'-detalle" style="margin-top:6px"></div>';
   }
@@ -10703,6 +10710,7 @@ async function fp_selector_cambiar(containerId){
 async function fp_selector_detalle_render(containerId){
   var st=window._fpSel[containerId];
   var el=document.getElementById(containerId+'-detalle'); if(!el) return;
+  if(!st.dividido && !st.forma){ el.innerHTML=''; return; }
   if(st.dividido){
     // Dividido: solo importa elegir la caja si alguna parte sale de Caja.
     var conCaja=st.partes.some(function(p){return p.forma==='CAJA';});
@@ -10760,6 +10768,7 @@ function fp_validar(fp, total){
     if(fp.pagos.some(function(p){return p.formaPago==='CAJA';}) && !fp.cajaSesionId) return 'No hay caja abierta para la parte en Caja.';
     return null;
   }
+  if(!fp.formaPago) return 'Elegí la forma de pago: Caja, Fondo o Transferencia Dueño.';
   if(fp.formaPago==='CAJA' && !fp.cajaSesionId) return 'No hay caja abierta.';
   return null;
 }
@@ -14538,6 +14547,9 @@ function cfg_tab_render(content, tab){
 // reescribe retroactivamente toda la historia vieja). Cada bump agrega una entrada arriba de
 // todo (más nueva primero) — además de loggear el detalle técnico en la memoria de siempre.
 var VERSIONES_CHANGELOG = [
+  { v:'2.112.1', fecha:'04/12/2026', cambios:[
+    'Gastos, ingresos, cobros de cuenta corriente, pagos a proveedores y compras ya no vienen con "Caja" elegida: hay que elegir de dónde sale o entra la plata (Caja, Fondo o Transferencia Dueño). Así el cierre de caja no se descuadra por movimientos que no pasaron por el cajón.',
+  ]},
   { v:'2.112.0', fecha:'04/12/2026', cambios:[
     'Nuevo Finanzas > Historial de caja: todos los turnos con apertura, cierre, quién, esperado, declarado y diferencia, más el total de faltantes y sobrantes del período. Tocá un turno para ver su reporte de cierre.',
     'El historial de caja ahora lo ve solo el dueño (los vendedores ya no). Desde Caja, el botón 📋 te lleva directo ahí.',
