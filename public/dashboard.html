@@ -919,11 +919,11 @@ body.ia-on #soporte-chat-panel{bottom:144px}
       <div class="sidebar-version">
         <div class="sidebar-version-full">
           <div style="opacity:.75">Powered by BIMS ERP</div>
-          <div>V2.111.2</div>
+          <div>V2.112.0</div>
         </div>
         <div class="sidebar-version-mini">
           <div>CIARBIS©</div>
-          <div>V2.111.2</div>
+          <div>V2.112.0</div>
         </div>
       </div>
     </div>
@@ -8236,8 +8236,8 @@ function compras_rango_preset(preset){
 
 /* ── desplegable_fecha_completo — EL filtro de fecha de toda la app (pedido 04/12/26: "todos
    iguales"). Mismas 9 opciones en Ventas, Finanzas, Compras, Clientes, Embudo y Auditoría:
-   Hoy · Esta semana · Semana pasada · Este mes (mes) · Mes pasado (mes) · Trimestre (este mes
-   + 2 anteriores) · Semestre (este mes + 5 anteriores) · Este año · Personalizado.
+   Hoy · Ayer · Esta semana · Semana pasada · Este mes (mes) · Mes pasado (mes) · Trimestre (este mes
+   + 2 anteriores) · Semestre (este mes + 5 anteriores) · Este año · Año pasado · Personalizado.
    ‹ › a los costados recorren mes a mes (no pasa del actual); al lado se ve el rango real.
    Uso: fechaf_html(clave, 'funcionGlobalQueRecarga', {def:'este_mes', todo:'Todo (histórico)'})
    → fechaf_rango(clave) {desde,hasta} (Date o null) / fechaf_qs(clave) '&desde=..&hasta=..'.
@@ -8260,10 +8260,10 @@ function fechaf_opciones(st){
   var c=function(k){ return mes(k).slice(0,3); };
   var o=[];
   if(st.todo) o.push(['',st.todo]);
-  o.push(['hoy','Hoy'],['esta_semana','Esta semana'],['semana_pasada','Semana pasada'],
+  o.push(['hoy','Hoy'],['ayer','Ayer'],['esta_semana','Esta semana'],['semana_pasada','Semana pasada'],
     ['este_mes','Este mes ('+mes(0)+')'],['mes_pasado','Mes pasado ('+mes(1)+')'],
     ['trimestre','Trimestre ('+c(2)+' – '+c(0)+')'],['semestre','Semestre ('+c(5)+' – '+c(0)+')'],
-    ['este_anio','Este año ('+y+')']);
+    ['este_anio','Este año ('+y+')'],['anio_pasado','Año pasado ('+(y-1)+')']);
   if(st.preset==='mes_nav') o.push(['mes_nav',ADM_MESES[st.mesNav.month]+' '+st.mesNav.year]);
   o.push(['personalizado','Personalizado…']);
   return o;
@@ -8296,7 +8296,7 @@ function fechaf_inner(clave){
   var base=fechaf_mes_base(st);
   var enActual=base.year===a.getFullYear() && base.month===a.getMonth() && st.preset!=='mes_pasado';
   var r=fechaf_rango(clave);
-  var rangoTxt=(r.desde&&r.hasta)?(st.preset==='hoy'?fechaf_dmy(r.desde):fechaf_dmy(r.desde)+' – '+fechaf_dmy(r.hasta)):'';
+  var rangoTxt=(r.desde&&r.hasta)?((st.preset==='hoy'||st.preset==='ayer')?fechaf_dmy(r.desde):fechaf_dmy(r.desde)+' – '+fechaf_dmy(r.hasta)):'';
   var esc=function(s){return String(s).replace(/'/g,"\\'");};
   return '<span class="fechaf-grupo">'
     +'<button type="button" class="fechaf-nav" title="Mes anterior" onclick="fechaf_mes(\''+esc(clave)+'\',-1)">‹</button>'
@@ -10399,9 +10399,15 @@ MODULES.facturacion = async function(){
     +'<button class="tab-btn" onclick="fin_tab(this,\'libro\')">Libro contable</button>'
     +'<button class="tab-btn" onclick="fin_tab(this,\'facturas\')">Facturas</button>'
     +'<button class="tab-btn" onclick="fin_tab(this,\'ingresos\')">Ingresos</button>'
-    +'<button class="tab-btn" onclick="fin_tab(this,\'gastos\')">Gastos</button></div>'
+    +'<button class="tab-btn" onclick="fin_tab(this,\'gastos\')">Gastos</button>'
+    +(currentUser.rol==='admin'?'<button class="tab-btn" onclick="fin_tab(this,\'cajahist\')">Historial de caja</button>':'')+'</div>'
     +'<div id="fin-content"></div>';
-  await fin_contable_cargar();
+  // Entrada directa a una pestaña (ej. 📋 Historial desde Caja): se abre esa en vez del
+  // Dashboard — si no, el Dashboard termina de cargar después y pisa el contenido.
+  var tabIni=window._finTabInicial; window._finTabInicial=null;
+  var btnIni=tabIni&&Array.prototype.find.call(document.querySelectorAll('.tab-btn'), function(b){return (b.getAttribute('onclick')||'').indexOf("'"+tabIni+"'")>=0;});
+  if(btnIni) await fin_tab(btnIni, tabIni);
+  else await fin_contable_cargar();
 };
 async function fin_tab(btn, tab){
   document.querySelectorAll('.tab-btn').forEach(function(b){b.classList.remove('active');});
@@ -10410,6 +10416,7 @@ async function fin_tab(btn, tab){
   else if(tab==='ingresos') await fin_ingresos_cargar();
   else if(tab==='gastos') await fin_gastos_cargar();
   else if(tab==='libro') await fin_libro_cargar();
+  else if(tab==='cajahist') await fin_caja_hist_cargar();
   else await fin_contable_cargar();
 }
 // Ir directo a la tab "Libro contable" desde un link fuera de la barra de tabs (ej. la
@@ -11235,7 +11242,7 @@ function pos_render_abrir_caja(){
     +'<div class="form-group" style="text-align:left;margin-bottom:14px"><label>Legajo</label>'
     +'<input id="pos-caja-legajo" placeholder="Ej: BA391451454" onkeydown="if(event.key===\'Enter\')pos_caja_legajo_verificar()" autocomplete="off" style="width:100%;background:var(--input-bg);border:1px solid var(--border);border-radius:8px;color:var(--text);padding:10px;font-size:16px;text-transform:uppercase"/></div>'
     +'<button class="btn btn-primary" style="width:100%;padding:12px;margin-bottom:8px" onclick="pos_caja_legajo_verificar()">Continuar</button>'
-    +'<button class="btn btn-ghost" style="width:100%" onclick="pos_ver_historial_caja()">📋 Ver historial de caja</button>'
+    +(currentUser.rol==='admin'?'<button class="btn btn-ghost" style="width:100%" onclick="pos_ver_historial_caja()">📋 Ver historial de caja</button>':'')
     +'<div id="pos-caja-legajo-resultado" style="margin-top:16px;text-align:left"></div>'
     +'</div>';
   var input=document.getElementById('pos-caja-legajo'); if(input) input.focus();
@@ -11382,49 +11389,60 @@ function pos_reporte_cierre_html(r){
     +'<div class="modal-footer" style="margin-top:16px"><button class="btn btn-primary" onclick="closeModal();showModule(\'pos\')">Listo</button></div>';
 }
 
-/* ── Historial de turnos de caja ── */
+/* ── Historial de turnos de caja — vive en Finanzas > Historial de caja (solo dueño/ADMIN,
+   pedido 04/12/26; el backend tampoco se lo da a otros roles). Desde Caja, el botón 📋 lleva acá.
+   Usa el filtro de fecha de Finanzas (clave 'fin'). ── */
 async function pos_ver_historial_caja(){
-  inf_init('caja-historial', { url:'/api/v1/caja', limit:50 });
-  openModal('<h3 style="margin-bottom:14px;display:flex;align-items:center;justify-content:space-between;gap:8px">'
-    +'<span>📋 Historial de caja</span>'
-    +'<span style="display:flex;gap:8px;align-items:center">'+inf_limit_selector_html('caja-historial','caja_historial_cambiar_limit')+'<button class="btn btn-ghost btn-sm" onclick="apiDownload(\'/api/v1/caja/export\',\'caja-historial.xlsx\')">⬇️ Exportar Excel</button></span>'
-    +'</h3><div id="caja-historial-pager-top" style="display:flex;justify-content:flex-end;margin-bottom:8px"></div>'
-    +'<div id="pos-hist-body" style="max-height:60vh;overflow-y:auto"><div class="loading-state"><div class="loading-icon">'+ICON_SPIN+'</div>Cargando...</div></div>');
-  try {
-    await inf_cargar_pagina('caja-historial');
-    pos_hist_render();
-  } catch(e){ var body=document.getElementById('pos-hist-body'); if(body) body.innerHTML='<div class="error-state">Error al cargar el historial.</div>'; }
+  window._finTabInicial='cajahist';
+  await showModule('facturacion');
 }
-function pos_hist_render(){
-  var body=document.getElementById('pos-hist-body');
-  if(!body) return;
-  var rows=window._inf['caja-historial'].items;
-  var pagerTop=document.getElementById('caja-historial-pager-top');
-  if(pagerTop) pagerTop.innerHTML=inf_pager_html('caja-historial','pos_hist_ir_a_pagina');
-  if(!rows.length){ body.innerHTML='<div style="color:var(--text2);font-size:13px;padding:16px 0">Todavía no hay turnos registrados.</div>'; return; }
-  body.innerHTML = rows.map(function(s){
-    var abierta=s.estado==='ABIERTA';
-    var dif=Number(s.diferencia||0);
-    var difColor = dif===0?'var(--text2)':dif>0?'var(--green)':'var(--red)';
-    return '<div style="border:1px solid var(--border);border-radius:10px;padding:12px;margin-bottom:8px;'+(abierta?'':'cursor:pointer')+'"'+(abierta?'':' onclick="pos_hist_ver_detalle(\''+s.id+'\')"')+'>'
-      +'<div style="display:flex;justify-content:space-between;align-items:center">'
-      +'<div><strong>'+(s.sucursal?s.sucursal.nombre:'—')+'</strong> · '+(s.empleado?('👤 '+s.empleado.nombre+' (legajo '+s.empleado.legajo+')'):(s.usuario?s.usuario.nombre:'—'))+'</div>'
-      +(abierta?'<span class="badge b-info">Abierta</span>':(s.cierreForzado?'<span class="badge b-warn" title="Cierre forzado por corrección de fichaje">⚠️ Cierre forzado</span>':s.requiereRevision?'<span class="badge b-warn" title="Diferencia supera el umbral configurado">⚠️ Revisar</span>':'<span class="badge b-gray">Cerrada</span>'))
-      +'</div>'
-      +'<div style="font-size:12px;color:var(--text2);margin-top:4px">'+fmtDate(s.abiertaEn)+(s.cerradaEn?' → '+fmtDate(s.cerradaEn):'')+'</div>'
-      +(abierta?'':'<div style="display:flex;justify-content:space-between;margin-top:8px;font-size:13px"><span>Diferencia</span><strong style="color:'+difColor+'">'+(dif>0?'+':'')+fmtPesoCaja(dif)+'</strong></div>')
-      +'</div>';
-  }).join('') + '<div id="caja-historial-pager" style="display:flex;justify-content:flex-end;margin-top:8px">'+inf_pager_html('caja-historial','pos_hist_ir_a_pagina')+'</div>';
+function fin_caja_hist_exportar(){
+  var qs=(fechaf_qs('fin')+(viewSucursalId?'&sucursalId='+encodeURIComponent(viewSucursalId):'')).replace(/^&/,'');
+  apiDownload('/api/v1/caja/export'+(qs?'?'+qs:''),'caja-historial.xlsx');
 }
-async function pos_hist_ir_a_pagina(n){
-  await inf_ir_a_pagina('caja-historial', n);
-  pos_hist_render();
-}
-async function caja_historial_cambiar_limit(val){
-  window._inf['caja-historial'].limit=+val;
-  inf_reset('caja-historial');
-  await inf_cargar_pagina('caja-historial');
-  pos_hist_render();
+async function fin_caja_hist_cargar(){
+  var cont=document.getElementById('fin-content'); if(!cont) return;
+  cont.innerHTML='<div class="loading-state"><div class="loading-icon">'+ICON_SPIN+'</div>Cargando historial de caja...</div>';
+  var suc=viewSucursalId?'&sucursalId='+encodeURIComponent(viewSucursalId):'';
+  var r=await apiGet('/api/v1/caja?limit=2000'+fechaf_qs('fin')+suc).catch(function(){return null;});
+  cont=document.getElementById('fin-content'); if(!cont) return;
+  var barra='<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:space-between;margin-bottom:14px">'
+    +fechaf_html('fin','fin_caja_hist_cargar')
+    +'<button class="btn btn-ghost btn-sm" onclick="fin_caja_hist_exportar()">⬇️ Exportar Excel</button></div>';
+  if(!r||r.error){ cont.innerHTML=barra+'<div class="error-state">'+((r&&r.message)||'Error al cargar el historial.')+'</div>'; return; }
+  var rows=r.data||[];
+  var cerradas=rows.filter(function(s){return s.estado!=='ABIERTA';});
+  var dif=function(s){return Number(s.diferencia||0);};
+  var faltantes=cerradas.filter(function(s){return dif(s)<-0.009;}), sobrantes=cerradas.filter(function(s){return dif(s)>0.009;});
+  var sumF=faltantes.reduce(function(a,s){return a+dif(s);},0), sumS=sobrantes.reduce(function(a,s){return a+dif(s);},0);
+  var abiertas=rows.length-cerradas.length;
+  cont.innerHTML=barra
+    +'<div class="kpi-row">'
+    +kpi('Turnos',''+rows.length,abiertas?abiertas+' abierta(s)':'en el período','info')
+    +kpi('Cerraron justo',''+(cerradas.length-faltantes.length-sobrantes.length),'sin diferencia','ok')
+    +kpi('Faltantes',fmtPesoCaja(sumF),faltantes.length+' turno(s)','danger')
+    +kpi('Sobrantes',fmtPesoCaja(sumS),sobrantes.length+' turno(s)','up')
+    +'</div>'
+    +tableWrap(['Apertura','Cierre','Sucursal','Quién','Fondo inicial','Esperado','Declarado','Diferencia','Estado'],
+      rows.length?rows.map(function(s){
+        var abierta=s.estado==='ABIERTA', d=dif(s);
+        var color=Math.abs(d)<0.01?'var(--text2)':d>0?'var(--green-text)':'var(--red-text)';
+        var quien=s.empleado?(s.empleado.nombre+' <span style="font-size:11px;color:var(--text2)">('+s.empleado.legajo+')</span>'):(s.usuario?s.usuario.nombre:'—');
+        var estado=abierta?'<span class="badge b-info">Abierta</span>'
+          :s.cierreForzado?'<span class="badge b-warn" title="Cierre forzado por corrección de fichaje">⚠️ Forzado</span>'
+          :s.requiereRevision?'<span class="badge b-warn" title="La diferencia supera el umbral configurado">Revisar</span>'
+          :'<span class="badge b-ok">Cerrada</span>';
+        return '<tr'+(abierta?'':' style="cursor:pointer" title="Ver el reporte de cierre" onclick="pos_hist_ver_detalle(\''+s.id+'\')"')+'>'
+          +'<td style="font-size:12px;white-space:nowrap">'+fmtDateTime(s.abiertaEn)+'</td>'
+          +'<td style="font-size:12px;white-space:nowrap">'+(s.cerradaEn?fmtDateTime(s.cerradaEn):'—')+'</td>'
+          +'<td>'+(s.sucursal?s.sucursal.nombre:'—')+'</td>'
+          +'<td>'+quien+'</td>'
+          +'<td>'+fmtPesoCaja(s.montoApertura||0)+'</td>'
+          +'<td>'+(s.efectivoEsperado!=null?fmtPesoCaja(s.efectivoEsperado):'—')+'</td>'
+          +'<td>'+(s.montoCierreDeclarado!=null?fmtPesoCaja(s.montoCierreDeclarado):'—')+'</td>'
+          +'<td style="font-weight:700;color:'+color+'">'+(abierta?'—':(d>0?'+':'')+fmtPesoCaja(d))+'</td>'
+          +'<td>'+estado+'</td></tr>';
+      }).join(''):emptyRow(9,'Sin turnos de caja en este período.'));
 }
 async function pos_hist_ver_detalle(id){
   var s=await apiGet('/api/v1/caja/'+id);
@@ -11497,7 +11515,7 @@ function pos_render(prods,cls){
     +'<div title="Moneda de esta pantalla (independiente del resto de la app)">'
     +switch2_html('monedaCaja','🇦🇷 AR$','🇺🇸 U$D', vistaMonedaCaja()==='USD', 'moneda_vista_caja_toggle')
     +'</div>'
-    +'<button class="btn btn-ghost btn-sm" onclick="pos_ver_historial_caja()">📋 Historial</button>'
+    +(currentUser.rol==='admin'?'<button class="btn btn-ghost btn-sm" onclick="pos_ver_historial_caja()" title="Historial de caja (en Finanzas)">📋 Historial</button>':'')
     +'<button class="btn btn-ghost btn-sm" onclick="pos_buscar_venta_abrir()">🔍 Buscar venta</button>'
     +'<button class="btn btn-ghost btn-sm" onclick="pos_nc_abrir()">↩️ Nota de crédito</button>'
     +'<button class="btn btn-ghost btn-sm" onclick="pos_confirmar_cerrar_caja()">Cerrar caja</button>'
@@ -14520,6 +14538,11 @@ function cfg_tab_render(content, tab){
 // reescribe retroactivamente toda la historia vieja). Cada bump agrega una entrada arriba de
 // todo (más nueva primero) — además de loggear el detalle técnico en la memoria de siempre.
 var VERSIONES_CHANGELOG = [
+  { v:'2.112.0', fecha:'04/12/2026', cambios:[
+    'Nuevo Finanzas > Historial de caja: todos los turnos con apertura, cierre, quién, esperado, declarado y diferencia, más el total de faltantes y sobrantes del período. Tocá un turno para ver su reporte de cierre.',
+    'El historial de caja ahora lo ve solo el dueño (los vendedores ya no). Desde Caja, el botón 📋 te lleva directo ahí.',
+    'El filtro de fechas suma "Ayer" y "Año pasado".',
+  ]},
   { v:'2.111.1', fecha:'04/12/2026', cambios:[
     'Un solo filtro de fechas en todo el sistema (Ventas, Finanzas, Compras, Clientes, Auditoría): Hoy, Esta semana, Semana pasada, Este mes, Mes pasado, Trimestre, Semestre, Este año o Personalizado, con flechas ‹ › para ir mes a mes y las fechas exactas a la vista.',
     'Gastos e Ingresos: ahora se pueden pagar divididos (ej. parte de la caja y parte del Fondo) y corregir la forma de pago o el monto después de cargarlos.',

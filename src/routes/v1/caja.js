@@ -89,12 +89,16 @@ export default async function cajaRoutes(fastify) {
 
   // ── GET /caja ──────────────────────────────────────────────
   // Historial de turnos (abiertos y cerrados) del tenant, más recientes primero
+  // Historial completo solo para el dueño (ADMIN, pedido 04/12/26). El resto de los roles solo
+  // ve cajas ABIERTAS (lo que necesitan Caja, el selector de forma de pago y Ventas > Historial).
   fastify.get('/caja', auth, async (req) => {
-    const { page = 1, limit = 30, sucursalId, estado } = req.query
+    const { page = 1, limit = 30, sucursalId, desde, hasta } = req.query
+    const estado = req.user.rol === 'ADMIN' ? req.query.estado : 'ABIERTA'
     const where = {
       tenantId: req.tenantId,
       ...(sucursalId && { sucursalId }),
       ...(estado && { estado }),
+      ...((desde || hasta) && { abiertaEn: { ...(desde && { gte: new Date(desde) }), ...(hasta && { lte: new Date(hasta) }) } }),
     }
     const [data, total] = await prisma.$transaction([
       prisma.cajaSesion.findMany({
@@ -115,9 +119,10 @@ export default async function cajaRoutes(fastify) {
 
   // ── GET /caja/export ───────────────────────────────────────
   fastify.get('/caja/export', auth, async (req, reply) => {
-    const { sucursalId, estado } = req.query
+    if (req.user.rol !== 'ADMIN') return reply.status(403).send({ error: 'forbidden', message: 'Solo el dueño puede ver el historial de caja.' })
+    const { sucursalId, estado, desde, hasta } = req.query
     const sesiones = await prisma.cajaSesion.findMany({
-      where: { tenantId: req.tenantId, ...(sucursalId && { sucursalId }), ...(estado && { estado }) },
+      where: { tenantId: req.tenantId, ...(sucursalId && { sucursalId }), ...(estado && { estado }), ...((desde || hasta) && { abiertaEn: { ...(desde && { gte: new Date(desde) }), ...(hasta && { lte: new Date(hasta) }) } }) },
       include: {
         sucursal: { select: { nombre: true } },
         usuario: { select: { nombre: true } },
@@ -414,6 +419,7 @@ export default async function cajaRoutes(fastify) {
       },
     })
     if (!sesion) return reply.status(404).send({ error: 'not_found', message: 'Sesión de caja no encontrada.' })
+    if (req.user.rol !== 'ADMIN' && sesion.estado !== 'ABIERTA') return reply.status(403).send({ error: 'forbidden', message: 'Solo el dueño puede ver el historial de caja.' })
     return { ...sesion, movimientosCaja: await movimientosDeCaja(req.tenantId, sesion.id) }
   })
 }
