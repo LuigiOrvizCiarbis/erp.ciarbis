@@ -25,7 +25,7 @@ WITH mov AS (
   WHERE c."efectivoEsperado" IS NOT NULL AND c."montoCierreDeclarado" IS NOT NULL
 )
 SELECT t.nombre AS empresa,
-  to_char(date_trunc('month', calc."abiertaEn" AT TIME ZONE 'America/Argentina/Buenos_Aires'),'YYYY-MM') AS mes,
+  to_char(date_trunc('month', (calc."abiertaEn" AT TIME ZONE 'UTC') AT TIME ZONE 'America/Argentina/Buenos_Aires'),'YYYY-MM') AS mes,
   COUNT(*) AS cajas_cerradas,
   COUNT(*) FILTER (WHERE formula_vieja AND ABS(neto)>=0.01) AS cajas_a_corregir,
   COUNT(*) FILTER (WHERE NOT formula_vieja) AS ya_ok_o_distintas,
