@@ -816,6 +816,21 @@ body.ia-on #soporte-chat-panel{bottom:144px}
   @page{margin:0}
 }
 
+/* desplegable_fecha_completo — filtro de fecha único de toda la app (ver fechaf_html) */
+.fechaf{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
+.fechaf-grupo{display:inline-flex;align-items:stretch;border:1px solid var(--border);border-radius:8px;background:var(--input-bg);overflow:hidden}
+.fechaf-grupo select{background:transparent;border:none;color:var(--text);padding:8px 10px;font-size:13px;outline:none;cursor:pointer;min-width:170px}
+.fechaf-grupo select option{background:var(--surface);color:var(--text)}
+.fechaf-nav{background:transparent;border:none;color:var(--text2);width:30px;font-size:16px;line-height:1;cursor:pointer;padding:0}
+.fechaf-nav:hover:not(:disabled){background:var(--surface2);color:var(--text)}
+.fechaf-nav:disabled{opacity:.3;cursor:not-allowed}
+.fechaf-grupo .fechaf-nav:first-child{border-right:1px solid var(--border)}
+.fechaf-grupo .fechaf-nav:last-child{border-left:1px solid var(--border)}
+.fechaf-custom{display:inline-flex;align-items:center;gap:6px}
+.fechaf-custom input{background:var(--input-bg);border:1px solid var(--border);border-radius:8px;color:var(--text);padding:7px 10px;font-size:13px;outline:none}
+.fechaf-rango{font-size:12px;color:var(--text2);white-space:nowrap}
+@media(max-width:600px){ .fechaf-grupo select{min-width:0;flex:1} .fechaf-grupo{flex:1;min-width:0} .fechaf{width:100%} }
+
 </style>
 </head>
 <body>
@@ -904,11 +919,11 @@ body.ia-on #soporte-chat-panel{bottom:144px}
       <div class="sidebar-version">
         <div class="sidebar-version-full">
           <div style="opacity:.75">Powered by BIMS ERP</div>
-          <div>V2.111.0</div>
+          <div>V2.111.1</div>
         </div>
         <div class="sidebar-version-mini">
           <div>CIARBIS©</div>
-          <div>V2.111.0</div>
+          <div>V2.111.1</div>
         </div>
       </div>
     </div>
@@ -5775,10 +5790,9 @@ MODULES.ventas = async function(){
   try {
     // KPIs calculados en SQL (endpoint dedicado /ordenes-venta/kpis) en vez de traer hasta 10.000
     // órdenes completas al navegador solo para sumar 3 números.
-    var ovKpi=await apiGet('/api/v1/ordenes-venta/kpis'+(viewSucursalId?'?sucursalId='+encodeURIComponent(viewSucursalId):'')).catch(function(){return {total:0,sumaTotal:0,ventasHoy:0};});
-    window._ventasKpi=ovKpi;
-
-    inf_init('ventas-ovs', { url:'/api/v1/ordenes-venta', limit:50, extraQS: viewSucursalId?'&sucursalId='+encodeURIComponent(viewSucursalId):'' });
+    window._ventasTab='ovs';
+    await ventas_kpis_cargar();
+    inf_init('ventas-ovs', { url:'/api/v1/ordenes-venta', limit:50, extraQS: ventas_ovs_qs() });
     await inf_cargar_pagina('ventas-ovs');
 
     main.innerHTML=pageHeader('Ventas','',
@@ -5790,11 +5804,29 @@ MODULES.ventas = async function(){
       +'<div id="ventas-content">'+ventas_ovs_seccion_html()+'</div>';
   } catch(e){document.getElementById('main').innerHTML='<div class="error-state">Error: '+e.message+'</div>';}
 };
+// Período de Ventas: una sola clave 'ventas' para Dashboard, Órdenes de venta e Historial.
+function ventas_ovs_qs(){ return fechaf_qs('ventas')+(viewSucursalId?'&sucursalId='+encodeURIComponent(viewSucursalId):''); }
+async function ventas_kpis_cargar(){
+  var qs=ventas_ovs_qs().replace(/^&/,'');
+  window._ventasKpi=await apiGet('/api/v1/ordenes-venta/kpis'+(qs?'?'+qs:'')).catch(function(){return {total:0,sumaTotal:0,ventasHoy:0};});
+}
+async function ventas_fecha_cambio(){
+  var tab=window._ventasTab||'ovs';
+  if(tab==='hist'){ window._vhist_page=1; window._ventasDirty=true; await vhist_buscar(); return; }
+  window._ventasDirty=false;
+  await ventas_kpis_cargar();
+  window._inf['ventas-ovs'].extraQS=ventas_ovs_qs();
+  inf_reset('ventas-ovs'); await inf_cargar_pagina('ventas-ovs');
+  var cont=document.getElementById('ventas-content'); if(!cont) return;
+  cont.innerHTML=tab==='dashboard'?ventas_dashboard_html():ventas_ovs_seccion_html();
+}
 function ventas_dashboard_html(){
   var k=window._ventasKpi||{};
-  return '<div class="kpi-row">'
-    +kpi('OV registradas',''+(k.total||0),'total','info')
-    +kpi('Total acumulado',fmtPeso(k.sumaTotal||0),'','up')
+  return fechaf_barra('ventas','ventas_fecha_cambio')
+    +'<div class="kpi-row">'
+    +kpi('Ventas del período',''+(k.total||0),'órdenes','info')
+    +kpi('Total del período',fmtPeso(k.sumaTotal||0),'','up')
+    +kpi('Ticket promedio',fmtPeso(k.total?(k.sumaTotal||0)/k.total:0),'por venta','info')
     +kpi('Ventas hoy',fmtPeso(k.ventasHoy||0),'','up')
     +'</div>';
 }
@@ -5804,7 +5836,7 @@ function ventas_ovs_col_boton_html(){
 }
 function ventas_ovs_seccion_html(){
   return '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:8px">'
-    +inf_limit_selector_html('ventas-ovs','ventas_cambiar_limit')
+    +'<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">'+fechaf_html('ventas','ventas_fecha_cambio')+inf_limit_selector_html('ventas-ovs','ventas_cambiar_limit')+'</div>'
     +'<div style="display:flex;align-items:center;gap:8px"><span id="ventas-ovs-pager-top">'+inf_pager_html('ventas-ovs','ventas_ovs_ir_a_pagina')+'</span>'+ventas_ovs_col_boton_html()+'</div>'
     +'</div>'
     +ventas_table_ovs(window._inf['ventas-ovs'].items)
@@ -5823,7 +5855,9 @@ async function ventas_cambiar_limit(val){
 async function ventas_tab(btn,tab){
   document.querySelectorAll('.tab-btn').forEach(function(b){b.classList.remove('active');});
   btn.classList.add('active');
+  window._ventasTab=tab;
   var cont=document.getElementById('ventas-content');
+  if(tab!=='hist' && window._ventasDirty){ await ventas_fecha_cambio(); return; }
   if(tab==='dashboard'){ cont.innerHTML=ventas_dashboard_html(); return; }
   if(tab==='ovs'){ cont.innerHTML=ventas_ovs_seccion_html(); return; }
   cont.innerHTML='<div class="loading-state"><div class="loading-icon">'+ICON_SPIN+'</div>Cargando historial...</div>';
@@ -5839,7 +5873,7 @@ async function vhist_cargar(){
     apiGet('/api/v1/caja?limit=100'+(viewSucursalId?'&sucursalId='+encodeURIComponent(viewSucursalId):'')).catch(function(){return {data:[]};}),
   ]);
   window._vhist_cats=cats; window._vhist_prods=prods; window._vhist_turnos=turnos.data||[];
-  window._vhist_filtro={desde:'', hasta:'', productoId:'', categoriaId:'', q:'', cajaSesionId:'', montoMin:'', montoMax:''};
+  window._vhist_filtro={productoId:'', categoriaId:'', q:'', cajaSesionId:'', montoMin:'', montoMax:''};
   window._vhist_page=1;
   var cont=document.getElementById('ventas-content');
   var turnoOpts=window._vhist_turnos.map(function(t){
@@ -5849,9 +5883,7 @@ async function vhist_cargar(){
   }).join('');
   cont.innerHTML='<div style="margin-bottom:10px"><input id="vhist-q" placeholder="🔍 Buscar por N° de ticket, cliente o producto..." oninput="vhist_filtrar_debounced()" autocomplete="off" style="width:100%;max-width:420px;'+COMPRAS_SEL_STYLE+'"/></div>'
     +'<div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;align-items:center">'
-    +'<input id="vhist-desde" type="datetime-local" onchange="vhist_filtrar()" title="Desde (fecha y hora)" style="'+COMPRAS_SEL_STYLE+'"/>'
-    +'<span style="font-size:12px;color:var(--text2)">a</span>'
-    +'<input id="vhist-hasta" type="datetime-local" onchange="vhist_filtrar()" title="Hasta (fecha y hora)" style="'+COMPRAS_SEL_STYLE+'"/>'
+    +fechaf_html('ventas','ventas_fecha_cambio')
     +'<select id="vhist-prod" onchange="vhist_filtrar()" style="'+COMPRAS_SEL_STYLE+'"><option value="">Todos los productos</option>'
     +prods.map(function(p){return '<option value="'+p.id+'">'+p.nombre+'</option>';}).join('')+'</select>'
     +'<select id="vhist-cat" onchange="vhist_filtrar()" style="'+COMPRAS_SEL_STYLE+'"><option value="">Todas las categorías</option>'
@@ -5874,7 +5906,7 @@ function vhist_filtrar_debounced(){
 async function vhist_buscar(){
   var f=window._vhist_filtro;
   var qs='?limit=50&page='+window._vhist_page
-    +(f.desde?'&desde='+f.desde:'')+(f.hasta?'&hasta='+f.hasta:'')
+    +fechaf_qs('ventas')
     +(f.productoId?'&productoId='+encodeURIComponent(f.productoId):'')
     +(f.categoriaId?'&categoriaId='+encodeURIComponent(f.categoriaId):'')
     +(f.q?'&q='+encodeURIComponent(f.q):'')
@@ -5903,8 +5935,6 @@ function vhist_pager_html(page,pages){
 async function vhist_ir_a_pagina(n){ window._vhist_page=n; await vhist_buscar(); }
 async function vhist_filtrar(){
   window._vhist_filtro={
-    desde:document.getElementById('vhist-desde').value,
-    hasta:document.getElementById('vhist-hasta').value,
     productoId:document.getElementById('vhist-prod').value,
     categoriaId:document.getElementById('vhist-cat').value,
     q:document.getElementById('vhist-q').value.trim(),
@@ -5916,8 +5946,7 @@ async function vhist_filtrar(){
   await vhist_buscar();
 }
 async function vhist_limpiar(){
-  document.getElementById('vhist-desde').value='';
-  document.getElementById('vhist-hasta').value='';
+  fechaf_reset('ventas');
   document.getElementById('vhist-prod').value='';
   document.getElementById('vhist-cat').value='';
   document.getElementById('vhist-q').value='';
@@ -6230,51 +6259,10 @@ function adm_buscar_debounced(){
     if(inp){ inp.focus(); var v=inp.value; inp.value=''; inp.value=v; }
   }, 300);
 }
-function adm_fecha_controles_html(){
-  var f=window._admCli;
-  return '<select id="adm-fecha-preset" onchange="adm_fecha_cambiar()" style="'+COMPRAS_SEL_STYLE+'">'
-    +ADM_FECHA_PRESETS.map(function(o){return '<option value="'+o[0]+'"'+(f.preset===o[0]?' selected':'')+'>'+o[1]+'</option>';}).join('')
-    +'</select>'
-    +(f.preset==='personalizado'?('<input id="adm-fecha-desde" type="date" value="'+(f.desdeInput||'')+'" onchange="adm_fecha_personalizada()" style="'+COMPRAS_SEL_STYLE+'"/>'
-      +'<input id="adm-fecha-hasta" type="date" value="'+(f.hastaInput||'')+'" onchange="adm_fecha_personalizada()" style="'+COMPRAS_SEL_STYLE+'"/>'):'');
-}
-function adm_fecha_cambiar(){
-  window._admCli.preset=document.getElementById('adm-fecha-preset').value;
-  var f=window._admCli;
-  document.getElementById('adm-fecha-wrap').innerHTML=adm_fecha_controles_html()+adm_mes_nav_html();
-  if(f.preset==='personalizado') return; // espera las 2 fechas
-  if(!f.preset){ f.desde=''; f.hasta=''; adm_clientes_aplicar(); return; }
-  var rango=compras_rango_preset(f.preset);
-  f.desde=rango.desde?rango.desde.toISOString():''; f.hasta=rango.hasta?rango.hasta.toISOString():'';
-  adm_clientes_aplicar();
-}
-function adm_fecha_personalizada(){
-  var f=window._admCli;
-  f.desdeInput=document.getElementById('adm-fecha-desde').value;
-  f.hastaInput=document.getElementById('adm-fecha-hasta').value;
-  if(!f.desdeInput||!f.hastaInput) return;
-  f.desde=new Date(f.desdeInput+'T00:00:00').toISOString();
-  f.hasta=new Date(f.hastaInput+'T23:59:59').toISOString();
-  adm_clientes_aplicar();
-}
-function adm_mes_nav_html(){
-  var f=window._admCli, ahora=new Date();
-  var esMesActual=f.mesNav.year===ahora.getFullYear() && f.mesNav.month===ahora.getMonth();
-  return '<button type="button" class="btn btn-ghost btn-sm" onclick="adm_mes_nav(-1)">‹</button>'
-    +'<span style="font-size:13px;min-width:120px;text-align:center;display:inline-block">'+ADM_MESES[f.mesNav.month]+' '+f.mesNav.year+'</span>'
-    +'<button type="button" class="btn btn-ghost btn-sm" '+(esMesActual?'disabled':'')+' onclick="adm_mes_nav(1)">›</button>';
-}
-function adm_mes_nav(delta){
-  var f=window._admCli, ahora=new Date();
-  var d=new Date(f.mesNav.year, f.mesNav.month+delta, 1);
-  if(d.getFullYear()>ahora.getFullYear() || (d.getFullYear()===ahora.getFullYear() && d.getMonth()>ahora.getMonth())){
-    d=new Date(ahora.getFullYear(), ahora.getMonth(), 1);
-  }
-  f.mesNav={year:d.getFullYear(), month:d.getMonth()};
-  f.preset=''; // el navegador de mes maneja su propio período, independiente del preset
-  f.desde=new Date(d.getFullYear(), d.getMonth(), 1).toISOString();
-  f.hasta=new Date(d.getFullYear(), d.getMonth()+1, 0, 23, 59, 59).toISOString();
-  document.getElementById('adm-fecha-wrap').innerHTML=adm_fecha_controles_html()+adm_mes_nav_html();
+// Período de Adm. Clientes con el filtro único (fechaf); desde/hasta quedan en _admCli como ISO.
+function adm_fecha_sync(){
+  var f=window._admCli, r=fechaf_rango('admcli');
+  f.desde=r.desde?r.desde.toISOString():''; f.hasta=r.hasta?r.hasta.toISOString():'';
   adm_clientes_aplicar();
 }
 function adm_filtro_html(){
@@ -6355,7 +6343,7 @@ function adm_clientes_tabla_html(){
     return '<tr>'+celdas+'<td><button class="btn-icon" title="Ficha" onclick="modal_cliente_ficha(\''+f.clienteId+'\',\''+f.cliente.nombre.replace(/'/g,"\\'")+'\')">'+ICON_CALENDAR+'</button></td></tr>';
   }).join(''):emptyRow(visibles.length+1,'Ningún cliente con plan activo por ahora.');
   return '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:8px;flex-wrap:wrap">'
-    +'<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap" id="adm-fecha-wrap">'+adm_fecha_controles_html()+adm_mes_nav_html()+'</div>'
+    +'<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap" id="adm-fecha-wrap">'+fechaf_html('admcli','adm_fecha_sync',{def:'',todo:'Todo (histórico)'})+'</div>'
     +'<div style="display:flex;gap:8px;align-items:center">'
     +'<input id="adm-search" type="text" placeholder="🔍 Buscar por nombre o empresa..." value="'+(window._admCli.q||'')+'" oninput="adm_buscar_debounced()" style="background:var(--input-bg);border:1px solid var(--border);border-radius:8px;color:var(--text);padding:8px 12px;font-size:13px;width:220px;max-width:100%"/>'
     +'<div style="position:relative"><button type="button" class="btn btn-ghost btn-sm" onclick="quick_toggle(\'adm-filtro-panel\')">🔍 Filtro</button>'+adm_filtro_html()+'</div>'
@@ -6827,49 +6815,9 @@ function embudo_vendedor_options_html(){
   return '<option value="">Todos los vendedores</option>'+(window._embudoUsuarios||[]).map(function(u){return '<option value="'+u.id+'"'+(u.id===window._embudo.usuarioId?' selected':'')+'>'+(u.nombre||u.email)+'</option>';}).join('');
 }
 function embudo_vendedor_cambiar(){ window._embudo.usuarioId=document.getElementById('emb-vendedor').value; embudo_aplicar(); }
-function embudo_fecha_controles_html(){
-  var f=window._embudo;
-  return '<select id="emb-fecha-preset" onchange="embudo_fecha_cambiar()" style="'+COMPRAS_SEL_STYLE+'">'
-    +EMBUDO_FECHA_PRESETS.map(function(o){return '<option value="'+o[0]+'"'+(f.preset===o[0]?' selected':'')+'>'+o[1]+'</option>';}).join('')
-    +'</select>'
-    +(f.preset==='personalizado'?('<input id="emb-fecha-desde" type="date" value="'+(f.desdeInput||'')+'" onchange="embudo_fecha_personalizada()" style="'+COMPRAS_SEL_STYLE+'"/>'
-      +'<input id="emb-fecha-hasta" type="date" value="'+(f.hastaInput||'')+'" onchange="embudo_fecha_personalizada()" style="'+COMPRAS_SEL_STYLE+'"/>'):'');
-}
-function embudo_fecha_cambiar(){
-  var f=window._embudo;
-  f.preset=document.getElementById('emb-fecha-preset').value;
-  document.getElementById('emb-fecha-wrap').innerHTML=embudo_fecha_controles_html()+embudo_mes_nav_html();
-  if(f.preset==='personalizado') return;
-  if(!f.preset){ f.desde=''; f.hasta=''; embudo_aplicar(); return; }
-  var rango=compras_rango_preset(f.preset);
-  f.desde=rango.desde?rango.desde.toISOString():''; f.hasta=rango.hasta?rango.hasta.toISOString():'';
-  embudo_aplicar();
-}
-function embudo_fecha_personalizada(){
-  var f=window._embudo;
-  f.desdeInput=document.getElementById('emb-fecha-desde').value;
-  f.hastaInput=document.getElementById('emb-fecha-hasta').value;
-  if(!f.desdeInput||!f.hastaInput) return;
-  f.desde=new Date(f.desdeInput+'T00:00:00').toISOString();
-  f.hasta=new Date(f.hastaInput+'T23:59:59').toISOString();
-  embudo_aplicar();
-}
-function embudo_mes_nav_html(){
-  var f=window._embudo, ahora=new Date();
-  var esMesActual=f.mesNav.year===ahora.getFullYear() && f.mesNav.month===ahora.getMonth();
-  return '<button type="button" class="btn btn-ghost btn-sm" onclick="embudo_mes_nav(-1)">‹</button>'
-    +'<span style="font-size:13px;min-width:120px;text-align:center;display:inline-block">'+ADM_MESES[f.mesNav.month]+' '+f.mesNav.year+'</span>'
-    +'<button type="button" class="btn btn-ghost btn-sm" '+(esMesActual?'disabled':'')+' onclick="embudo_mes_nav(1)">›</button>';
-}
-function embudo_mes_nav(delta){
-  var f=window._embudo, ahora=new Date();
-  var d=new Date(f.mesNav.year, f.mesNav.month+delta, 1);
-  if(d.getFullYear()>ahora.getFullYear() || (d.getFullYear()===ahora.getFullYear() && d.getMonth()>ahora.getMonth())) d=new Date(ahora.getFullYear(), ahora.getMonth(), 1);
-  f.mesNav={year:d.getFullYear(), month:d.getMonth()};
-  f.preset='';
-  f.desde=new Date(d.getFullYear(), d.getMonth(), 1).toISOString();
-  f.hasta=new Date(d.getFullYear(), d.getMonth()+1, 0, 23, 59, 59).toISOString();
-  document.getElementById('emb-fecha-wrap').innerHTML=embudo_fecha_controles_html()+embudo_mes_nav_html();
+function embudo_fecha_sync(){
+  var f=window._embudo, r=fechaf_rango('embudo');
+  f.desde=r.desde?r.desde.toISOString():''; f.hasta=r.hasta?r.hasta.toISOString():'';
   embudo_aplicar();
 }
 function embudo_html(contactos){
@@ -6877,7 +6825,7 @@ function embudo_html(contactos){
   var etapas=tipo?tipo.etapas:[];
   var camposCard=(window._crm_campos_custom||[]).filter(function(f){return f.mostrarEnEmbudo;});
   var topRow='<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;gap:8px;flex-wrap:wrap">'
-    +'<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap" id="emb-fecha-wrap">'+embudo_fecha_controles_html()+embudo_mes_nav_html()+'</div>'
+    +'<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap" id="emb-fecha-wrap">'+fechaf_html('embudo','embudo_fecha_sync',{def:'',todo:'Todo (sin filtrar por fecha)'})+'</div>'
     +'<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">'
     +'<select id="emb-sucursal" onchange="embudo_sucursal_cambiar()" style="'+COMPRAS_SEL_STYLE+'">'+embudo_sucursal_options_html()+'</select>'
     +'<select id="emb-vendedor" onchange="embudo_vendedor_cambiar()" style="'+COMPRAS_SEL_STYLE+'">'+embudo_vendedor_options_html()+'</select>'
@@ -7491,34 +7439,12 @@ async function clientes_papel_reactivar_masivo(){
     clearCache('clientes'); MODULES.clientes();
   });
 }
-function clientes_fact_controles_html(){
-  var f=window._clientesFact;
-  return '<select id="cli-fact-preset" onchange="clientes_fact_cambiar()" style="'+COMPRAS_SEL_STYLE+'">'
-    +CLIENTES_FACT_PRESETS.map(function(o){return '<option value="'+o[0]+'"'+(f.preset===o[0]?' selected':'')+'>'+o[1]+'</option>';}).join('')
-    +'</select>'
-    +(f.preset==='personalizado'?('<input id="cli-fact-desde" type="date" value="'+(f.desde||'')+'" onchange="clientes_fact_aplicar()" style="'+COMPRAS_SEL_STYLE+'"/>'
-      +'<input id="cli-fact-hasta" type="date" value="'+(f.hasta||'')+'" onchange="clientes_fact_aplicar()" style="'+COMPRAS_SEL_STYLE+'"/>'):'');
-}
-function clientes_fact_cambiar(){
-  window._clientesFact.preset=document.getElementById('cli-fact-preset').value;
-  document.getElementById('cli-fact-controles-wrap').innerHTML=clientes_fact_controles_html();
-  if(window._clientesFact.preset!=='personalizado') clientes_fact_aplicar();
-}
+// Columna "Facturación" de Clientes: período con el filtro único (fechaf); "Sin calcular" = apagada.
 async function clientes_fact_aplicar(){
-  var preset=window._clientesFact.preset;
-  if(!preset){ window._clientesFacturacion=null; document.getElementById('clientes-content').innerHTML=clientes_tabla_html(window._ventas_cls||[]); return; }
-  var desde=null, hasta=null;
-  if(preset==='personalizado'){
-    window._clientesFact.desde=document.getElementById('cli-fact-desde').value;
-    window._clientesFact.hasta=document.getElementById('cli-fact-hasta').value;
-    if(!window._clientesFact.desde||!window._clientesFact.hasta) return; // espera las 2 fechas
-    desde=new Date(window._clientesFact.desde+'T00:00:00'); hasta=new Date(window._clientesFact.hasta+'T23:59:59');
-  } else {
-    var rango=compras_rango_preset(preset);
-    desde=rango.desde; hasta=rango.hasta;
-  }
-  var qs=[]; if(desde) qs.push('desde='+encodeURIComponent(desde.toISOString())); if(hasta) qs.push('hasta='+encodeURIComponent(hasta.toISOString()));
-  window._clientesFacturacion=await apiGet('/api/v1/clientes/facturacion'+(qs.length?'?'+qs.join('&'):''));
+  var st=fechaf_estado('clifact');
+  if(!st.preset){ window._clientesFacturacion=null; document.getElementById('clientes-content').innerHTML=clientes_tabla_html(window._ventas_cls||[]); return; }
+  var qs=fechaf_qs('clifact').replace(/^&/,'');
+  window._clientesFacturacion=await apiGet('/api/v1/clientes/facturacion'+(qs?'?'+qs:''));
   document.getElementById('clientes-content').innerHTML=clientes_tabla_html(window._ventas_cls||[]);
 }
 function clientes_tabla_html(cls){
@@ -7575,7 +7501,7 @@ function clientes_tabla_html(cls){
   return '<div id="clientes-papel-tabs">'+papel_tabs_html('clientes','clientes_papel_cambiar')+'</div>'
     +'<div id="clientes-papel-bar">'+(enPapelera?papel_bulk_bar_html('clientes','cliente','clientes_papel_reactivar_masivo'):'')+'</div>'
     +'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;flex-wrap:wrap">'
-    +'<div style="display:flex;gap:8px;align-items:center;position:relative" id="cli-fact-controles-wrap">'+clientes_fact_controles_html()+'</div>'
+    +'<div style="display:flex;gap:8px;align-items:center;position:relative" id="cli-fact-controles-wrap">'+fechaf_html('clifact','clientes_fact_aplicar',{def:'',todo:'Facturación: sin calcular'})+'</div>'
     +'<div style="display:flex;gap:8px;align-items:center">'
     +'<input id="cli-search" type="text" placeholder="🔍 Buscar por nombre, empresa, email, teléfono o CUIT..." value="'+(filtro.q||'')+'" oninput="clientes_buscar_debounced()" style="background:var(--input-bg);border:1px solid var(--border);border-radius:8px;color:var(--text);padding:8px 12px;font-size:13px;width:260px;max-width:100%"/>'
     +'<div style="position:relative">'+clientes_filtro_boton_html()+clientes_filtro_html()+'</div>'
@@ -8164,7 +8090,7 @@ async function ov_editar_guardar(){
 MODULES.compras = async function(){
   var main=document.getElementById('main');
   main.innerHTML='<div class="loading-state"><div class="loading-icon">'+ICON_SPIN+'</div>Cargando compras...</div>';
-  window._compras_filtro={modo:'preset', preset:'todos', mesNav:{year:new Date().getFullYear(), month:new Date().getMonth()}, desde:'', hasta:''};
+  fechaf_reset('compras',''); // al entrar a Compras el período vuelve a "Todo"
   try {
     // KPIs calculados en SQL (endpoint dedicado /ordenes-compra/kpis) en vez de traer hasta
     // 10.000 órdenes completas al navegador solo para sumar 3 números.
@@ -8270,8 +8196,7 @@ var COMPRAS_SEL_STYLE='background:var(--input-bg);border:1px solid var(--border)
 function compras_filtro_html(pvs){
   var pvOpts=pvs.map(function(p){return '<option value="'+p.id+'">'+p.nombre+'</option>';}).join('');
   return '<div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;align-items:center">'
-    +'<select id="compras-f-modo" onchange="compras_filtro_modo_cambiar()" style="'+COMPRAS_SEL_STYLE+'"><option value="preset">Rango rápido</option><option value="mensual">Mensual</option><option value="personalizado">Personalizado</option></select>'
-    +'<div id="compras-f-modo-controles" style="display:flex;gap:8px;align-items:center">'+compras_filtro_modo_controles_html()+'</div>'
+    +fechaf_html('compras','compras_filtrar',{def:'',todo:'Todo (histórico)'})
     +'<select id="compras-f-prov" onchange="compras_filtrar()" style="'+COMPRAS_SEL_STYLE+'"><option value="">Todos los proveedores</option>'+pvOpts+'</select>'
     +'<button type="button" class="btn btn-ghost btn-sm" onclick="compras_filtro_limpiar()">Limpiar filtros</button>'
     +inf_limit_selector_html('compras-ocs','compras_cambiar_limit')
@@ -8281,39 +8206,6 @@ function compras_filtro_html(pvs){
 function compras_ocs_col_boton_html(){
   if(!window._comprasOcsCols) window._comprasOcsCols=tcol_estado_cargar('compras_ocs',COMPRAS_OCS_COLUMNAS);
   return '<div style="position:relative;margin-left:auto">'+tcol_boton_html('compras-ocs-colpanel')+tcol_panel_html('compras-ocs-colpanel',COMPRAS_OCS_COLUMNAS,window._comprasOcsCols,'compras_ocs_col_toggle','compras_ocs_col_mover')+'</div>';
-}
-function compras_filtro_modo_controles_html(){
-  var f=window._compras_filtro;
-  if(f.modo==='mensual'){
-    var ahora=new Date();
-    var esMesActual = f.mesNav.year===ahora.getFullYear() && f.mesNav.month===ahora.getMonth();
-    return '<button type="button" class="btn btn-ghost btn-sm" onclick="compras_mes_nav(-1)">‹</button>'
-      +'<span style="min-width:130px;text-align:center;font-size:13px;background:var(--input-bg);border:1px solid var(--border);border-radius:8px;padding:8px 12px">'+COMPRAS_MESES[f.mesNav.month]+' '+f.mesNav.year+'</span>'
-      +'<button type="button" class="btn btn-ghost btn-sm" '+(esMesActual?'disabled style="opacity:.4;cursor:not-allowed"':'')+' onclick="compras_mes_nav(1)">›</button>';
-  }
-  if(f.modo==='personalizado'){
-    return '<input id="compras-f-desde" type="date" value="'+(f.desde||'')+'" onchange="compras_filtrar()" style="'+COMPRAS_SEL_STYLE+'"/>'
-      +'<span style="font-size:12px;color:var(--text2)">a</span>'
-      +'<input id="compras-f-hasta" type="date" value="'+(f.hasta||'')+'" onchange="compras_filtrar()" style="'+COMPRAS_SEL_STYLE+'"/>';
-  }
-  return '<select id="compras-f-preset" onchange="compras_filtrar()" style="'+COMPRAS_SEL_STYLE+'">'+COMPRAS_PRESETS.map(function(o){return '<option value="'+o[0]+'"'+(f.preset===o[0]?' selected':'')+'>'+o[1]+'</option>';}).join('')+'</select>';
-}
-function compras_filtro_modo_cambiar(){
-  window._compras_filtro.modo=document.getElementById('compras-f-modo').value;
-  document.getElementById('compras-f-modo-controles').innerHTML=compras_filtro_modo_controles_html();
-  compras_filtrar();
-}
-function compras_mes_nav(delta){
-  var f=window._compras_filtro;
-  var d=new Date(f.mesNav.year, f.mesNav.month+delta, 1);
-  var ahora=new Date();
-  // No se puede navegar a meses futuros — el último mes disponible es el actual.
-  if(d.getFullYear()>ahora.getFullYear() || (d.getFullYear()===ahora.getFullYear() && d.getMonth()>ahora.getMonth())){
-    d=new Date(ahora.getFullYear(), ahora.getMonth(), 1);
-  }
-  f.mesNav={year:d.getFullYear(), month:d.getMonth()};
-  document.getElementById('compras-f-modo-controles').innerHTML=compras_filtro_modo_controles_html();
-  compras_filtrar();
 }
 // Rangos de "rango rápido" — semana = lunes a domingo. "Últimos N meses" incluye el mes actual
 // (en curso, hasta hoy) + los N-1 anteriores completos, tal como se pidió.
@@ -8337,25 +8229,141 @@ function compras_rango_preset(preset){
   if(preset==='ultimos_6_meses') return {desde:new Date(ahora.getFullYear(),ahora.getMonth()-5,1), hasta:hoyFin};
   if(preset==='este_anio') return {desde:new Date(ahora.getFullYear(),0,1), hasta:hoyFin};
   if(preset==='anio_pasado') return {desde:new Date(ahora.getFullYear()-1,0,1), hasta:new Date(ahora.getFullYear()-1,11,31,23,59,59)};
+  if(preset==='trimestre') return compras_rango_preset('ultimos_3_meses');
+  if(preset==='semestre') return compras_rango_preset('ultimos_6_meses');
   return {desde:null, hasta:null}; // 'todos'
 }
-async function compras_filtrar(){
-  var f=window._compras_filtro;
-  var provId=document.getElementById('compras-f-prov').value;
-  var desde=null, hasta=null;
-  if(f.modo==='preset'){
-    f.preset=document.getElementById('compras-f-preset').value;
-    var rango=compras_rango_preset(f.preset);
-    desde=rango.desde; hasta=rango.hasta;
-  } else if(f.modo==='mensual'){
-    desde=new Date(f.mesNav.year, f.mesNav.month, 1);
-    hasta=new Date(f.mesNav.year, f.mesNav.month+1, 0, 23,59,59);
-  } else if(f.modo==='personalizado'){
-    f.desde=document.getElementById('compras-f-desde').value;
-    f.hasta=document.getElementById('compras-f-hasta').value;
-    desde=f.desde?new Date(f.desde+'T00:00:00'):null;
-    hasta=f.hasta?new Date(f.hasta+'T23:59:59'):null;
+
+/* ── desplegable_fecha_completo — EL filtro de fecha de toda la app (pedido 04/12/26: "todos
+   iguales"). Mismas 9 opciones en Ventas, Finanzas, Compras, Clientes, Embudo y Auditoría:
+   Hoy · Esta semana · Semana pasada · Este mes (mes) · Mes pasado (mes) · Trimestre (este mes
+   + 2 anteriores) · Semestre (este mes + 5 anteriores) · Este año · Personalizado.
+   ‹ › a los costados recorren mes a mes (no pasa del actual); al lado se ve el rango real.
+   Uso: fechaf_html(clave, 'funcionGlobalQueRecarga', {def:'este_mes', todo:'Todo (histórico)'})
+   → fechaf_rango(clave) {desde,hasta} (Date o null) / fechaf_qs(clave) '&desde=..&hasta=..'.
+   opts.todo: solo en pantallas que ya tenían "sin filtro" como opción real (Compras, Embudo…).
+   Estado por clave en window._fechaF (persiste al cambiar de pestaña). ── */
+window._fechaF = window._fechaF || {};
+function fechaf_estado(clave, opts){
+  var st=window._fechaF[clave];
+  if(!st){
+    opts=opts||{};
+    var a=new Date();
+    st=window._fechaF[clave]={preset:(opts.def!=null?opts.def:'este_mes'), desde:'', hasta:'', mesNav:{year:a.getFullYear(), month:a.getMonth()}, cb:'', todo:opts.todo||''};
   }
+  if(opts){ if(opts.todo!=null) st.todo=opts.todo; }
+  return st;
+}
+function fechaf_opciones(st){
+  var a=new Date(), y=a.getFullYear(), m=a.getMonth();
+  var mes=function(k){ return ADM_MESES[new Date(y,m-k,1).getMonth()]; };
+  var c=function(k){ return mes(k).slice(0,3); };
+  var o=[];
+  if(st.todo) o.push(['',st.todo]);
+  o.push(['hoy','Hoy'],['esta_semana','Esta semana'],['semana_pasada','Semana pasada'],
+    ['este_mes','Este mes ('+mes(0)+')'],['mes_pasado','Mes pasado ('+mes(1)+')'],
+    ['trimestre','Trimestre ('+c(2)+' – '+c(0)+')'],['semestre','Semestre ('+c(5)+' – '+c(0)+')'],
+    ['este_anio','Este año ('+y+')']);
+  if(st.preset==='mes_nav') o.push(['mes_nav',ADM_MESES[st.mesNav.month]+' '+st.mesNav.year]);
+  o.push(['personalizado','Personalizado…']);
+  return o;
+}
+function fechaf_rango(clave){
+  var st=fechaf_estado(clave);
+  if(st.preset==='personalizado'){
+    return {desde:st.desde?new Date(st.desde+'T00:00:00'):null, hasta:st.hasta?new Date(st.hasta+'T23:59:59'):null};
+  }
+  if(st.preset==='mes_nav') return {desde:new Date(st.mesNav.year,st.mesNav.month,1), hasta:new Date(st.mesNav.year,st.mesNav.month+1,0,23,59,59)};
+  if(!st.preset) return {desde:null, hasta:null};
+  return compras_rango_preset(st.preset);
+}
+function fechaf_qs(clave){
+  var r=fechaf_rango(clave), qs='';
+  if(r.desde) qs+='&desde='+encodeURIComponent(r.desde.toISOString());
+  if(r.hasta) qs+='&hasta='+encodeURIComponent(r.hasta.toISOString());
+  return qs;
+}
+function fechaf_dmy(d){ return ('0'+d.getDate()).slice(-2)+'/'+('0'+(d.getMonth()+1)).slice(-2)+(d.getFullYear()!==new Date().getFullYear()?'/'+d.getFullYear():''); }
+// Mes "base" de las flechas: el mes que se está viendo (o el actual si el período no es un mes).
+function fechaf_mes_base(st){
+  var a=new Date();
+  if(st.preset==='mes_nav') return {year:st.mesNav.year, month:st.mesNav.month};
+  if(st.preset==='mes_pasado'){ var d=new Date(a.getFullYear(),a.getMonth()-1,1); return {year:d.getFullYear(), month:d.getMonth()}; }
+  return {year:a.getFullYear(), month:a.getMonth()};
+}
+function fechaf_inner(clave){
+  var st=fechaf_estado(clave), a=new Date();
+  var base=fechaf_mes_base(st);
+  var enActual=base.year===a.getFullYear() && base.month===a.getMonth() && st.preset!=='mes_pasado';
+  var r=fechaf_rango(clave);
+  var rangoTxt=(r.desde&&r.hasta)?(st.preset==='hoy'?fechaf_dmy(r.desde):fechaf_dmy(r.desde)+' – '+fechaf_dmy(r.hasta)):'';
+  var esc=function(s){return String(s).replace(/'/g,"\\'");};
+  return '<span class="fechaf-grupo">'
+    +'<button type="button" class="fechaf-nav" title="Mes anterior" onclick="fechaf_mes(\''+esc(clave)+'\',-1)">‹</button>'
+    +'<select title="Período" onchange="fechaf_sel(\''+esc(clave)+'\',this.value)">'
+    +fechaf_opciones(st).map(function(o){return '<option value="'+o[0]+'"'+(st.preset===o[0]?' selected':'')+'>'+o[1]+'</option>';}).join('')
+    +'</select>'
+    +'<button type="button" class="fechaf-nav" title="Mes siguiente" '+(enActual||st.preset==='este_mes'?'disabled':'')+' onclick="fechaf_mes(\''+esc(clave)+'\',1)">›</button>'
+    +'</span>'
+    +(st.preset==='personalizado'
+      ?'<span class="fechaf-custom"><input type="date" value="'+(st.desde||'')+'" onchange="fechaf_custom(\''+esc(clave)+'\',\'desde\',this.value)" title="Desde"/>'
+        +'<span style="font-size:12px;color:var(--text2)">a</span>'
+        +'<input type="date" value="'+(st.hasta||'')+'" onchange="fechaf_custom(\''+esc(clave)+'\',\'hasta\',this.value)" title="Hasta"/></span>'
+      :(rangoTxt?'<span class="fechaf-rango">'+rangoTxt+'</span>':''));
+}
+function fechaf_html(clave, cb, opts){
+  var st=fechaf_estado(clave, opts||{});
+  if(cb) st.cb=cb;
+  return '<span class="fechaf" data-fechaf="'+clave+'">'+fechaf_inner(clave)+'</span>';
+}
+function fechaf_refrescar(clave){
+  document.querySelectorAll('[data-fechaf="'+clave+'"]').forEach(function(el){ el.innerHTML=fechaf_inner(clave); });
+  var st=fechaf_estado(clave);
+  if(st.cb && typeof window[st.cb]==='function') window[st.cb]();
+}
+// Fila estándar del filtro arriba de una tabla/KPIs.
+function fechaf_barra(clave, cb, opts){ return '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:14px">'+fechaf_html(clave, cb, opts)+'</div>'; }
+function fechaf_iso(d){ return d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)+'-'+('0'+d.getDate()).slice(-2); }
+function fechaf_sel(clave, v){
+  var st=fechaf_estado(clave);
+  if(v==='personalizado'){
+    // Arranca con las fechas del período que se estaba viendo: nunca queda "a medio elegir".
+    var r=fechaf_rango(clave), a=new Date();
+    st.desde=fechaf_iso(r.desde||new Date(a.getFullYear(),a.getMonth(),1));
+    st.hasta=fechaf_iso(r.hasta||a);
+  }
+  st.preset=v;
+  fechaf_refrescar(clave);
+}
+function fechaf_custom(clave, campo, v){
+  var st=fechaf_estado(clave);
+  if(!v) return; // borrar una fecha no deja el filtro roto: se conserva la anterior
+  st[campo]=v;
+  if(st.desde && st.hasta && st.desde>st.hasta){ var t=st.desde; st.desde=st.hasta; st.hasta=t; }
+  fechaf_refrescar(clave);
+}
+function fechaf_mes(clave, delta){
+  var st=fechaf_estado(clave), a=new Date();
+  var base=fechaf_mes_base(st);
+  // Desde un período que no es un mes (Hoy, Semestre…), ‹ arranca por el mes actual completo.
+  var esMes=st.preset==='mes_nav'||st.preset==='mes_pasado'||st.preset==='este_mes';
+  var d=esMes?new Date(base.year, base.month+delta, 1):(delta<0?new Date(a.getFullYear(),a.getMonth(),1):new Date(a.getFullYear(),a.getMonth(),1));
+  if(d>new Date(a.getFullYear(),a.getMonth(),1)) d=new Date(a.getFullYear(),a.getMonth(),1);
+  var prev=new Date(a.getFullYear(),a.getMonth()-1,1);
+  if(d.getFullYear()===a.getFullYear() && d.getMonth()===a.getMonth()) st.preset='este_mes';
+  else if(d.getFullYear()===prev.getFullYear() && d.getMonth()===prev.getMonth()) st.preset='mes_pasado';
+  else { st.preset='mes_nav'; st.mesNav={year:d.getFullYear(), month:d.getMonth()}; }
+  fechaf_refrescar(clave);
+}
+// Vuelve una clave a su default (para "Limpiar filtros"), sin disparar la recarga.
+function fechaf_reset(clave, def){
+  var st=fechaf_estado(clave), a=new Date();
+  st.preset=def!=null?def:'este_mes'; st.desde=''; st.hasta=''; st.mesNav={year:a.getFullYear(), month:a.getMonth()};
+  document.querySelectorAll('[data-fechaf="'+clave+'"]').forEach(function(el){ el.innerHTML=fechaf_inner(clave); });
+}
+async function compras_filtrar(){
+  var provEl=document.getElementById('compras-f-prov'); var provId=provEl?provEl.value:'';
+  var r=fechaf_rango('compras'), desde=r.desde, hasta=r.hasta;
   var qs='';
   if(desde) qs+='&desde='+encodeURIComponent(desde.toISOString());
   if(hasta) qs+='&hasta='+encodeURIComponent(hasta.toISOString());
@@ -8366,9 +8374,7 @@ async function compras_filtrar(){
   document.getElementById('compras-content').innerHTML=compras_ocs_seccion_html();
 }
 function compras_filtro_limpiar(){
-  window._compras_filtro={modo:'preset', preset:'todos', mesNav:{year:new Date().getFullYear(), month:new Date().getMonth()}, desde:'', hasta:''};
-  document.getElementById('compras-f-modo').value='preset';
-  document.getElementById('compras-f-modo-controles').innerHTML=compras_filtro_modo_controles_html();
+  fechaf_reset('compras','');
   document.getElementById('compras-f-prov').value='';
   compras_filtrar();
 }
@@ -8560,36 +8566,14 @@ async function pago_proveedor_guardar(id){
 function modal_proveedor_pagos(id){
   var p=(window._compras_pvs||[]).find(function(x){return x.id===id;});
   if(!p) return;
-  window._provPagosPreset={id:id, preset:'todos', desde:'', hasta:''};
+  window._provPagosPreset={id:id}; fechaf_reset('provpagos','');
   openModalWide('<h3 class="modal-title">Pagos a '+p.nombre+'</h3><div id="pp-hist-body"></div>'
     +'<div class="modal-footer"><button class="btn btn-ghost" onclick="closeModal()">Cerrar</button></div>');
   proveedor_pagos_cargar();
 }
-function proveedor_pagos_controles_html(){
-  var f=window._provPagosPreset;
-  return '<select id="pp-hist-preset" onchange="proveedor_pagos_preset_cambiar()" style="'+COMPRAS_SEL_STYLE+'">'
-    +PROV_PAGOS_PRESETS.map(function(o){return '<option value="'+o[0]+'"'+(f.preset===o[0]?' selected':'')+'>'+o[1]+'</option>';}).join('')
-    +'</select>'
-    +(f.preset==='personalizado'?('<input id="pp-hist-desde" type="date" value="'+(f.desde||'')+'" onchange="proveedor_pagos_cargar()" style="'+COMPRAS_SEL_STYLE+'"/>'
-      +'<input id="pp-hist-hasta" type="date" value="'+(f.hasta||'')+'" onchange="proveedor_pagos_cargar()" style="'+COMPRAS_SEL_STYLE+'"/>'):'');
-}
-function proveedor_pagos_preset_cambiar(){
-  window._provPagosPreset.preset=document.getElementById('pp-hist-preset').value;
-  var wrap=document.getElementById('pp-hist-controles'); if(wrap) wrap.innerHTML=proveedor_pagos_controles_html();
-  if(window._provPagosPreset.preset!=='personalizado') proveedor_pagos_cargar();
-}
 async function proveedor_pagos_cargar(){
   var f=window._provPagosPreset;
-  var desde=null, hasta=null;
-  if(f.preset==='personalizado'){
-    var dEl=document.getElementById('pp-hist-desde'), hEl=document.getElementById('pp-hist-hasta');
-    f.desde=dEl?dEl.value:f.desde; f.hasta=hEl?hEl.value:f.hasta;
-    if(!f.desde||!f.hasta) return;
-    desde=new Date(f.desde+'T00:00:00'); hasta=new Date(f.hasta+'T23:59:59');
-  } else {
-    var rango=compras_rango_preset(f.preset);
-    desde=rango.desde; hasta=rango.hasta;
-  }
+  var rg=fechaf_rango('provpagos'), desde=rg.desde, hasta=rg.hasta;
   var qs=[]; if(desde) qs.push('desde='+encodeURIComponent(desde.toISOString())); if(hasta) qs.push('hasta='+encodeURIComponent(hasta.toISOString()));
   var r=await apiGet('/api/v1/proveedores/'+f.id+'/pagos'+(qs.length?'?'+qs.join('&'):'')).catch(function(){return null;});
   var body=document.getElementById('pp-hist-body'); if(!body) return;
@@ -8604,7 +8588,7 @@ async function proveedor_pagos_cargar(){
   } else {
     msg='En el período elegido le pagaste <strong>'+fmtPeso(r.totalPeriodo)+'</strong>.';
   }
-  body.innerHTML='<div id="pp-hist-controles" style="display:flex;gap:8px;margin-bottom:10px">'+proveedor_pagos_controles_html()+'</div>'
+  body.innerHTML='<div style="display:flex;gap:8px;margin-bottom:10px">'+fechaf_html('provpagos','proveedor_pagos_cargar',{todo:'Todo (histórico)'})+'</div>'
     +'<div class="card" style="margin-bottom:14px"><div style="font-size:13px">'+msg+'</div>'
     +'<div style="font-size:12px;color:var(--text2);margin-top:4px">Saldo actual de la deuda: <strong style="color:var(--red-text)">'+fmtPeso(Number(r.proveedor.saldo)<0?-Number(r.proveedor.saldo):0)+'</strong></div></div>'
     +tableWrap(['Fecha','Monto','Forma de pago','Comentario','Usuario'],
@@ -10449,15 +10433,13 @@ function fin_libro_filtro_html(){
     +'<option value=""'+(!f.sucursalId?' selected':'')+'>Todas las sucursales</option>'
     +sucs.map(function(s){return '<option value="'+s.id+'"'+(f.sucursalId===s.id?' selected':'')+'>'+s.nombre+'</option>';}).join('')
     +'</select>'
-    +'<input id="lc-desde" type="date" value="'+(f.desde||'')+'" onchange="fin_libro_filtrar()" style="'+COMPRAS_SEL_STYLE+'"/>'
-    +'<span style="font-size:12px;color:var(--text2)">a</span>'
-    +'<input id="lc-hasta" type="date" value="'+(f.hasta||'')+'" onchange="fin_libro_filtrar()" style="'+COMPRAS_SEL_STYLE+'"/>'
+    +fechaf_html('fin','fin_libro_aplicar')
     +'</div>';
 }
 async function fin_libro_cargar(){
   var cont=document.getElementById('fin-content');
   cont.innerHTML='<div class="loading-state"><div class="loading-icon">'+ICON_SPIN+'</div>Cargando libro contable...</div>';
-  if(!window._finLibro) window._finLibro={area:'', sucursalId:'', desde:'', hasta:''};
+  if(!window._finLibro) window._finLibro={area:'', sucursalId:''};
   window._finLibroSucs=await apiList('/api/v1/configuracion/sucursales').catch(function(){return [];});
   cont.innerHTML='<div id="lc-filtro-wrap">'+fin_libro_filtro_html()+'</div><div id="lc-tabla-wrap"></div>';
   await fin_libro_aplicar();
@@ -10465,8 +10447,6 @@ async function fin_libro_cargar(){
 async function fin_libro_filtrar(){
   window._finLibro.area=document.getElementById('lc-area').value;
   window._finLibro.sucursalId=document.getElementById('lc-sucursal').value;
-  window._finLibro.desde=document.getElementById('lc-desde').value;
-  window._finLibro.hasta=document.getElementById('lc-hasta').value;
   await fin_libro_aplicar();
 }
 async function fin_libro_aplicar(){
@@ -10474,8 +10454,7 @@ async function fin_libro_aplicar(){
   var qs=[];
   if(f.area) qs.push('area='+f.area);
   if(f.sucursalId) qs.push('sucursalId='+encodeURIComponent(f.sucursalId));
-  if(f.desde) qs.push('desde='+encodeURIComponent(f.desde));
-  if(f.hasta) qs.push('hasta='+encodeURIComponent(f.hasta));
+  var fq=fechaf_qs('fin').replace(/^&/,''); if(fq) qs.push(fq);
   var r=await apiGet('/api/v1/reportes/libro-contable'+(qs.length?'?'+qs.join('&'):'')).catch(function(){return {filas:[],totales:{gastos:0,ingresos:0,neto:0}};});
   document.getElementById('lc-tabla-wrap').innerHTML=fin_libro_tabla_html(r.filas||[], r.totales||{gastos:0,ingresos:0,neto:0});
 }
@@ -10501,14 +10480,15 @@ async function fin_facturas_cargar(){
   var cont=document.getElementById('fin-content');
   cont.innerHTML='<div class="loading-state"><div class="loading-icon">'+ICON_SPIN+'</div>Cargando facturas...</div>';
   try {
-    var tks=await apiList('/api/v1/tickets?limit=200'+(viewSucursalId?'&sucursalId='+encodeURIComponent(viewSucursalId):''));
+    var tks=await apiList('/api/v1/tickets?limit=2000'+fechaf_qs('fin')+(viewSucursalId?'&sucursalId='+encodeURIComponent(viewSucursalId):''));
     var emitidos=tks.filter(function(t){return t.estado==='EMITIDO';});
     var totalFac=emitidos.reduce(function(a,t){return a+Number(t.total||0);},0);
-    cont.innerHTML='<div class="kpi-row">'
+    cont.innerHTML=fechaf_barra('fin','fin_facturas_cargar')
+      +'<div class="kpi-row">'
       +kpi('Comprobantes',''+tks.length,'emitidos','info')
       +kpi('Total facturado',fmtPeso(totalFac),'','up')
       +kpi('Anulados',''+tks.filter(function(t){return t.estado==='ANULADO';}).length,'','warn')
-      +kpi('Este mes',fmtPeso(emitidos.filter(function(t){return (t.creadoEn||'').slice(0,7)===today().slice(0,7);}).reduce(function(a,t){return a+Number(t.total||0);},0)),'','up')
+      +kpi('Ticket promedio',fmtPeso(emitidos.length?totalFac/emitidos.length:0),'por comprobante','info')
       +'</div>'
       +tableWrap(['Número','Tipo','Cliente','Fecha','Total','Estado',''],
         tks.length?tks.map(function(t){
@@ -10521,7 +10501,7 @@ async function fin_facturas_cargar(){
             +'<td>'+statusBadge(t.estado||'—')+'</td>'
             +'<td>'+(puedeFacturar?'<button class="btn-icon" onclick="modal_emitir_factura(\''+t.id+'\')" title="Emitir factura">🧾</button>':'')
             +'<button class="btn-icon" onclick="pos_imprimir_ticket(\''+t.id+'\')" title="Imprimir">🖨️</button></td></tr>';
-        }).join(''):emptyRow(7,'Sin comprobantes emitidos.'));
+        }).join(''):emptyRow(7,'Sin comprobantes en este período.'));
   } catch(e){ cont.innerHTML='<div class="error-state">Error: '+e.message+'</div>'; }
 }
 // Etiquetas legibles para agrupar MEDIOS_PAGO_CATALOGO en las 3 tarjetas de "cobrado" —
@@ -10535,36 +10515,11 @@ var FIN_MEDIO_GRUPO = {
 async function fin_contable_cargar(){
   var cont=document.getElementById('fin-content');
   cont.innerHTML='<div class="loading-state"><div class="loading-icon">'+ICON_SPIN+'</div>Cargando...</div>';
-  if(!window._finContablePreset) window._finContablePreset={preset:'este_mes', desde:'', hasta:''};
   await fin_contable_aplicar();
 }
-function fin_contable_controles_html(){
-  var f=window._finContablePreset;
-  return '<select id="fin-preset" onchange="fin_contable_preset_cambiar()" style="'+COMPRAS_SEL_STYLE+'">'
-    +CLIENTES_FACT_PRESETS.filter(function(o){return o[0]!=='';}).map(function(o){return '<option value="'+o[0]+'"'+(f.preset===o[0]?' selected':'')+'>'+o[1]+'</option>';}).join('')
-    +'</select>'
-    +(f.preset==='personalizado'?('<input id="fin-desde" type="date" value="'+(f.desde||'')+'" onchange="fin_contable_aplicar()" style="'+COMPRAS_SEL_STYLE+'"/>'
-      +'<input id="fin-hasta" type="date" value="'+(f.hasta||'')+'" onchange="fin_contable_aplicar()" style="'+COMPRAS_SEL_STYLE+'"/>'):'');
-}
-function fin_contable_preset_cambiar(){
-  window._finContablePreset.preset=document.getElementById('fin-preset').value;
-  document.getElementById('fin-controles-wrap').innerHTML=fin_contable_controles_html();
-  if(window._finContablePreset.preset!=='personalizado') fin_contable_aplicar();
-}
 async function fin_contable_aplicar(){
-  var f=window._finContablePreset;
-  var desde=null, hasta=null;
-  if(f.preset==='personalizado'){
-    f.desde=document.getElementById('fin-desde')?document.getElementById('fin-desde').value:f.desde;
-    f.hasta=document.getElementById('fin-hasta')?document.getElementById('fin-hasta').value:f.hasta;
-    if(!f.desde||!f.hasta) return;
-    desde=new Date(f.desde+'T00:00:00'); hasta=new Date(f.hasta+'T23:59:59');
-  } else {
-    var rango=compras_rango_preset(f.preset);
-    desde=rango.desde; hasta=rango.hasta;
-  }
-  var qs=[]; if(desde) qs.push('desde='+encodeURIComponent(desde.toISOString())); if(hasta) qs.push('hasta='+encodeURIComponent(hasta.toISOString()));
-  var r=await apiGet('/api/v1/reportes/finanzas-resumen'+(qs.length?'?'+qs.join('&'):'')).catch(function(){return null;});
+  var qs=fechaf_qs('fin').replace(/^&/,'');
+  var r=await apiGet('/api/v1/reportes/finanzas-resumen'+(qs?'?'+qs:'')).catch(function(){return null;});
   var planes=await apiList('/api/v1/clientes/planes/resumen').catch(function(){return [];});
   window._finPlanes=planes;
   var cont=document.getElementById('fin-content');
@@ -10604,7 +10559,7 @@ function fin_contable_html(r, planes){
   var totalEgresos=subtotalEgresos+Number(r.ctaCteProveedores||0);
   var totalNeto=subtotalIngresos-subtotalEgresos;
   var total=ingresoTotal-totalEgresos;
-  return '<div style="display:flex;gap:8px;align-items:center;margin-bottom:16px;position:relative" id="fin-controles-wrap">'+fin_contable_controles_html()+'</div>'
+  return fechaf_barra('fin','fin_contable_aplicar')
     +'<div class="card-title">Totales</div>'
     +'<div class="kpi-row">'
     +kpi('Ingreso total',fmtPeso(ingresoTotal),'subtotal + pendiente cta cte','up')
@@ -10660,9 +10615,13 @@ function fin_contable_html(r, planes){
    de confirmar (el cajero no sabe cuánta plata hay ahí, pedido explícito del usuario). ── */
 var FORMA_PAGO_LABELS={CAJA:'Caja',FONDO:'Fondo',TRANSFERENCIA_DUENO:'Transferencia Dueño'};
 window._fpSel={};
-async function fp_selector_init(containerId){
+// opts.forma: forma inicial (edición). opts.dividir: muestra "Dividir pago" (Gastos/Ingresos:
+// el backend acepta body.pagos y guarda un registro por parte).
+async function fp_selector_init(containerId, opts){
+  opts=opts||{};
   var esAdmin=currentUser.rol==='admin';
-  var st=window._fpSel[containerId]={forma:'CAJA', cajaSesionId:null, cajasAbiertas:[], saldoFondo:null, saldoTransferencia:null};
+  var st=window._fpSel[containerId]={forma:opts.forma||'CAJA', cajaSesionId:null, cajasAbiertas:[], saldoFondo:null, saldoTransferencia:null,
+    puedeDividir:!!opts.dividir && esAdmin, dividido:false, partes:[{forma:'CAJA',monto:''},{forma:'FONDO',monto:''}], cajaActualId:opts.cajaSesionId||null};
   var miCaja=await apiGet('/api/v1/caja/actual').catch(function(){return null;});
   if(esAdmin){
     st.cajasAbiertas=await apiList('/api/v1/caja?estado=ABIERTA&limit=50').catch(function(){return [];});
@@ -10673,11 +10632,62 @@ async function fp_selector_init(containerId){
 }
 function fp_selector_render(containerId){
   var esAdmin=currentUser.rol==='admin';
-  var opciones='<option value="CAJA">Caja</option>'+(esAdmin?'<option value="FONDO">Fondo</option><option value="TRANSFERENCIA_DUENO">Transferencia Dueño</option>':'');
-  document.getElementById(containerId).innerHTML='<label>Forma de pago</label>'
-    +'<select id="'+containerId+'-forma" onchange="fp_selector_cambiar(\''+containerId+'\')">'+opciones+'</select>'
-    +'<div id="'+containerId+'-detalle" style="margin-top:6px"></div>';
+  var st=window._fpSel[containerId];
+  var cont=document.getElementById(containerId); if(!cont) return;
+  var formas=['CAJA'].concat(esAdmin?['FONDO','TRANSFERENCIA_DUENO']:[]);
+  var opcionesDe=function(sel){ return formas.map(function(f){return '<option value="'+f+'"'+(sel===f?' selected':'')+'>'+FORMA_PAGO_LABELS[f]+'</option>';}).join(''); };
+  if(st.dividido){
+    cont.innerHTML='<label>Forma de pago — dividido</label>'
+      +st.partes.map(function(p,k){
+        return '<div style="display:flex;gap:6px;margin-bottom:6px;align-items:center">'
+          +'<select style="flex:1" onchange="fp_parte_set(\''+containerId+'\','+k+',\'forma\',this.value)">'+opcionesDe(p.forma)+'</select>'
+          +'<input type="number" min="0" step="0.01" placeholder="Monto" value="'+p.monto+'" style="width:130px" oninput="fp_parte_set(\''+containerId+'\','+k+',\'monto\',this.value)"/>'
+          +(st.partes.length>2?'<button type="button" class="btn-icon" title="Quitar" onclick="fp_parte_quitar(\''+containerId+'\','+k+')">✕</button>':'')
+          +'</div>';
+      }).join('')
+      +'<div id="'+containerId+'-suma" style="font-size:12px;margin-bottom:6px"></div>'
+      +'<div style="display:flex;gap:10px;font-size:12px">'
+      +(st.partes.length<3?'<a href="#" style="color:var(--accent)" onclick="fp_parte_agregar(\''+containerId+'\');return false">+ Otra parte</a>':'')
+      +'<a href="#" style="color:var(--text2)" onclick="fp_dividir(\''+containerId+'\',false);return false">Pagar todo con una sola forma</a></div>'
+      +'<div id="'+containerId+'-detalle" style="margin-top:6px"></div>';
+    fp_parte_suma_render(containerId);
+  } else {
+    cont.innerHTML='<label>Forma de pago</label>'
+      +'<select id="'+containerId+'-forma" onchange="fp_selector_cambiar(\''+containerId+'\')">'+opcionesDe(st.forma)+'</select>'
+      +(st.puedeDividir?'<div style="font-size:12px;margin-top:4px"><a href="#" style="color:var(--accent)" onclick="fp_dividir(\''+containerId+'\',true);return false">➗ Dividir pago (ej: parte caja y parte fondo)</a></div>':'')
+      +'<div id="'+containerId+'-detalle" style="margin-top:6px"></div>';
+  }
   fp_selector_detalle_render(containerId);
+}
+// Monto total del formulario que contiene el selector (ga-monto / in-monto).
+function fp_total_form(containerId){
+  var el=document.getElementById(containerId==='in-fp'?'in-monto':'ga-monto');
+  return el?(+el.value||0):0;
+}
+function fp_dividir(containerId, on){
+  var st=window._fpSel[containerId]; st.dividido=on;
+  if(on){
+    var tot=fp_total_form(containerId);
+    st.partes=[{forma:'CAJA',monto:''},{forma:'FONDO',monto:tot?String(tot):''}];
+  }
+  fp_selector_render(containerId);
+}
+function fp_parte_set(containerId, k, campo, v){
+  var st=window._fpSel[containerId]; st.partes[k][campo]=v;
+  if(campo==='forma') fp_selector_render(containerId); else fp_parte_suma_render(containerId);
+}
+function fp_parte_agregar(containerId){
+  var st=window._fpSel[containerId];
+  var usadas=st.partes.map(function(p){return p.forma;});
+  var libre=['CAJA','FONDO','TRANSFERENCIA_DUENO'].filter(function(f){return usadas.indexOf(f)<0;})[0]||'TRANSFERENCIA_DUENO';
+  st.partes.push({forma:libre,monto:''}); fp_selector_render(containerId);
+}
+function fp_parte_quitar(containerId, k){ window._fpSel[containerId].partes.splice(k,1); fp_selector_render(containerId); }
+function fp_parte_suma_render(containerId){
+  var st=window._fpSel[containerId], el=document.getElementById(containerId+'-suma'); if(!el) return;
+  var suma=st.partes.reduce(function(a,p){return a+(+p.monto||0);},0), tot=fp_total_form(containerId);
+  var ok=Math.abs(suma-tot)<0.01;
+  el.innerHTML='Suma de las partes: <strong>'+fmtPeso(suma)+'</strong> de '+fmtPeso(tot)+' '+(ok?'<span style="color:var(--green-text)">✓</span>':'<span style="color:var(--red-text)">— tiene que dar el total</span>');
 }
 async function fp_selector_cambiar(containerId){
   window._fpSel[containerId].forma=document.getElementById(containerId+'-forma').value;
@@ -10686,7 +10696,20 @@ async function fp_selector_cambiar(containerId){
 async function fp_selector_detalle_render(containerId){
   var st=window._fpSel[containerId];
   var el=document.getElementById(containerId+'-detalle'); if(!el) return;
-  if(st.forma==='CAJA'){
+  if(st.dividido){
+    // Dividido: solo importa elegir la caja si alguna parte sale de Caja.
+    var conCaja=st.partes.some(function(p){return p.forma==='CAJA';});
+    if(!conCaja){ el.innerHTML=''; return; }
+  }
+  if(st.dividido || st.forma==='CAJA'){
+    // Edición de un movimiento que ya era de una caja: se queda en esa caja si sigue abierta.
+    if(!st.dividido && st.cajaActualId && !st.cajasAbiertas.some(function(c){return c.id===st.cajaActualId;})){
+      el.innerHTML='<div style="font-size:12px;color:var(--text2)">Es de una caja que <strong>ya se cerró</strong>. Si lo pasás a Fondo o Transferencia, el arqueo de ese día queda como se cerró (el cambio queda en Auditoría).</div>';
+      return;
+    }
+    if(st.cajaActualId && st.cajasAbiertas.some(function(c){return c.id===st.cajaActualId;})){
+      st.cajasAbiertas=[st.cajasAbiertas.find(function(c){return c.id===st.cajaActualId;})].concat(st.cajasAbiertas.filter(function(c){return c.id!==st.cajaActualId;}));
+    }
     if(!st.cajasAbiertas.length){
       st.cajaSesionId=null;
       el.innerHTML='<div style="color:var(--red-text);font-size:12px">No hay ninguna caja abierta — no se puede pagar por esta vía.</div>';
@@ -10709,7 +10732,29 @@ async function fp_selector_detalle_render(containerId){
 }
 function fp_selector_valor(containerId){
   var st=window._fpSel[containerId];
+  if(st.dividido){
+    var pagos=st.partes.map(function(p){return {formaPago:p.forma, monto:+p.monto||0};}).filter(function(p){return p.monto>0;});
+    var conCaja=pagos.some(function(p){return p.formaPago==='CAJA';});
+    return {formaPago:pagos.length?pagos[0].formaPago:'CAJA', cajaSesionId:conCaja?st.cajaSesionId:undefined, pagos:pagos, dividido:true};
+  }
+  // Edición que sigue en Caja: conserva SU caja (aunque ya esté cerrada) — si no, corregir solo la
+  // descripción se tomaría como "cambio de caja".
+  if(st.forma==='CAJA' && st.cajaActualId) return {formaPago:'CAJA', cajaSesionId:st.cajaActualId};
   return {formaPago:st.forma, cajaSesionId:st.forma==='CAJA'?st.cajaSesionId:undefined};
+}
+// Validación común antes de mandar (devuelve mensaje de error o null).
+function fp_validar(fp, total){
+  if(fp.dividido){
+    if(fp.pagos.length<2) return 'Cargá el monto de al menos 2 partes (o pagá todo con una sola forma).';
+    var formas=fp.pagos.map(function(p){return p.formaPago;});
+    if(formas.some(function(f,i){return formas.indexOf(f)!==i;})) return 'Cada parte tiene que ser de una forma de pago distinta.';
+    var suma=fp.pagos.reduce(function(a,p){return a+p.monto;},0);
+    if(Math.abs(suma-total)>=0.01) return 'Las partes suman '+fmtPeso(suma)+' y el total es '+fmtPeso(total)+'.';
+    if(fp.pagos.some(function(p){return p.formaPago==='CAJA';}) && !fp.cajaSesionId) return 'No hay caja abierta para la parte en Caja.';
+    return null;
+  }
+  if(fp.formaPago==='CAJA' && !fp.cajaSesionId) return 'No hay caja abierta.';
+  return null;
 }
 /* ── Ingresos manuales (Feature 3b) — espejo 1:1 de Gastos para el lado "Haber": un ingreso
    que no vino de una venta (Ticket) ni de un cobro de plan (PagoPlanCliente). ── */
@@ -10727,10 +10772,10 @@ async function fin_ingresos_cargar(){
   cont.innerHTML='<div class="loading-state"><div class="loading-icon">'+ICON_SPIN+'</div>Cargando ingresos...</div>';
   var enPapelera=papel_estado('ingresos').viendo;
   var verCaja = window._finIngresosVerCaja && !enPapelera; // la papelera es solo de ingresos manuales, las ventas no se "desactivan" desde acá
-  var [ingresos,sucs,ventas]=await Promise.all([
-    apiList('/api/v1/ingresos?limit=200&activo='+(!enPapelera)).catch(function(){return [];}),
+    var [ingresos,sucs,ventas]=await Promise.all([
+    apiList('/api/v1/ingresos?limit=5000&activo='+(!enPapelera)+fechaf_qs('fin')).catch(function(){return [];}),
     apiList('/api/v1/configuracion/sucursales').catch(function(){return [];}),
-    verCaja?apiList('/api/v1/tickets?limit=200'+(viewSucursalId?'&sucursalId='+encodeURIComponent(viewSucursalId):'')).catch(function(){return [];}):Promise.resolve([]),
+    verCaja?apiList('/api/v1/tickets?limit=2000'+fechaf_qs('fin')+(viewSucursalId?'&sucursalId='+encodeURIComponent(viewSucursalId):'')).catch(function(){return [];}):Promise.resolve([]),
   ]);
   window._finIngresos=ingresos; window._finIngresosSucs=sucs;
   var sucMap={}; sucs.forEach(function(s){sucMap[s.id]=s.nombre;});
@@ -10748,9 +10793,11 @@ async function fin_ingresos_cargar(){
   // toggle de abajo permite traerlas acá igual, para quien prefiera un solo lugar.
   cont.innerHTML='<div style="font-size:12px;color:var(--text2);margin-bottom:12px">Ingresos cargados a mano (reintegros, intereses, varios). Las ventas de Caja/PoS también se ven en <a href="#" onclick="showModule(\'ventas\');return false" style="color:var(--accent)">Ventas</a> y en la pestaña <a href="#" onclick="fin_ir_a_libro();return false" style="color:var(--accent)">Libro contable</a>.</div>'
     +(enPapelera?'':'<div style="display:flex;align-items:center;gap:10px;margin-bottom:14px"><label class="toggle-sw"><input type="checkbox" '+(window._finIngresosVerCaja?'checked':'')+' onchange="ingresos_toggle_caja(this.checked)"/><span class="toggle-track"><span class="toggle-thumb"></span></span></label><span style="font-size:13px">Mostrar también las ventas de Caja acá</span></div>')
+    +fechaf_barra('fin','fin_ingresos_cargar')
     +'<div class="kpi-row">'+kpi('Registros',''+filas.length,'','info')
       +(verCaja?kpi('Ingresos manuales',fmtPeso(totalManual),'','info')+kpi('Ventas de Caja',fmtPeso(totalVentas),'','info'):'')
-      +kpi('Total',fmtPeso(total),'','ok')+'</div>'
+      +kpi('Total',fmtPeso(total),'','ok')
+      +kpi('Ticket promedio',fmtPeso(filas.length?total/filas.length:0),'por registro','info')+'</div>'
     +'<div id="ingresos-papel-tabs">'+papel_tabs_html('ingresos','ingresos_papel_cambiar')+'</div>'
     +'<div id="ingresos-papel-bar">'+(enPapelera?papel_bulk_bar_html('ingresos','ingreso','ingresos_reactivar_masivo'):'')+'</div>'
     +tableWrap(enPapelera?['','Fecha','Categoría','Área','Sucursal','Cliente','Descripción','Monto','Forma de pago','']:['Fecha','Categoría','Área','Sucursal','Cliente','Descripción','Monto','Forma de pago','Usuario',''],
@@ -10780,7 +10827,7 @@ async function fin_ingresos_cargar(){
           +'<td>'+(FORMA_PAGO_LABELS[i.formaPago]||i.formaPago)+'</td>'
           +(enPapelera?'':'<td>'+(i.usuario?i.usuario.nombre:'—')+'</td>')
           +'<td>'+acciones+'</td></tr>';
-      }).join(''):emptyRow(10,enPapelera?'La papelera está vacía.':'Sin ingresos registrados.'));
+      }).join(''):emptyRow(10,enPapelera?'La papelera está vacía.':'Sin ingresos en este período.'));
 }
 function ingresos_papel_cambiar(viendo){ papel_cambiar_vista('ingresos', viendo); fin_ingresos_cargar(); }
 function ingresos_papel_bar_refrescar(){
@@ -10816,16 +10863,14 @@ function ingreso_form_html(i){
     +'<div class="form-group"><label>Sucursal (optativo)</label><select id="in-sucursal"><option value="">Todas / no aplica</option>'
     +sucs.map(function(s){return '<option value="'+s.id+'"'+(i.sucursalId===s.id?' selected':'')+'>'+s.nombre+'</option>';}).join('')+'</select></div>'
     +'<div class="form-group full"><label>Descripción</label><input id="in-desc" value="'+(i.descripcion||'')+'"/></div>'
-    +(i.id
-      ?'<div class="form-group full" style="font-size:12px;color:var(--text2)">Forma de pago: '+(FORMA_PAGO_LABELS[i.formaPago]||i.formaPago)+' — no se puede cambiar después de creado.</div>'
-      :'<div class="form-group full" id="in-fp"></div>')
+    +'<div class="form-group full" id="in-fp"></div>'
     +'</div>';
 }
 function modal_ingreso_nuevo(){
   openModal('<h3 class="modal-title">Nuevo ingreso</h3>'
     +ingreso_form_html()
     +'<div class="modal-footer"><button class="btn btn-primary" onclick="ingreso_guardar()">Guardar</button><button class="btn btn-ghost" onclick="closeModal()">Cancelar</button></div>');
-  fp_selector_init('in-fp');
+  fp_selector_init('in-fp',{dividir:true});
 }
 function modal_ingreso_editar(id){
   var i=(window._finIngresos||[]).find(function(x){return x.id===id;});
@@ -10833,6 +10878,7 @@ function modal_ingreso_editar(id){
   openModal('<h3 class="modal-title">Editar ingreso</h3>'
     +ingreso_form_html(i)
     +'<div class="modal-footer"><button class="btn btn-primary" onclick="ingreso_editar_guardar(\''+id+'\')">Guardar cambios</button><button class="btn btn-ghost" onclick="closeModal()">Cancelar</button></div>');
+  fp_selector_init('in-fp',{forma:i.formaPago, cajaSesionId:i.cajaSesionId});
 }
 function ingreso_leer_form(){
   return {
@@ -10849,8 +10895,8 @@ async function ingreso_guardar(){
   if(!data.categoria){ showToast('Categoría requerida','danger'); return; }
   if(!data.monto||data.monto<=0){ showToast('Monto inválido','danger'); return; }
   var fp=fp_selector_valor('in-fp');
-  if(fp.formaPago==='CAJA' && !fp.cajaSesionId){ showToast('No hay caja abierta para este ingreso','danger'); return; }
-  var r=await apiPost('/api/v1/ingresos', Object.assign({}, data, { formaPago:fp.formaPago, cajaSesionId:fp.cajaSesionId, cotizacionOverride:cotizacion_override_obtener('ingreso') }));
+  var fpErr=fp_validar(fp, data.monto); if(fpErr){ showToast(fpErr,'danger'); return; }
+  var r=await apiPost('/api/v1/ingresos', Object.assign({}, data, { formaPago:fp.formaPago, cajaSesionId:fp.cajaSesionId, pagos:fp.dividido?fp.pagos:undefined, cotizacionOverride:cotizacion_override_obtener('ingreso') }));
   if(r.error){ showToast(r.message||'Error','danger'); return; }
   showToast('Ingreso registrado ✅','ok'); closeModal(); await fin_ingresos_cargar();
 }
@@ -10858,7 +10904,9 @@ async function ingreso_editar_guardar(id){
   var data=ingreso_leer_form();
   if(!data.categoria){ showToast('Categoría requerida','danger'); return; }
   if(!data.monto||data.monto<=0){ showToast('Monto inválido','danger'); return; }
-  var r=await apiPut('/api/v1/ingresos/'+id, data);
+  var fp=fp_selector_valor('in-fp');
+  var fpErr=fp_validar(fp, data.monto); if(fpErr){ showToast(fpErr,'danger'); return; }
+  var r=await apiPut('/api/v1/ingresos/'+id, Object.assign({}, data, { formaPago:fp.formaPago, cajaSesionId:fp.cajaSesionId }));
   if(r.error){ showToast(r.message||'Error','danger'); return; }
   showToast('Ingreso actualizado ✅','ok'); closeModal(); await fin_ingresos_cargar();
 }
@@ -10869,13 +10917,15 @@ async function fin_gastos_cargar(){
   var cont=document.getElementById('fin-content');
   cont.innerHTML='<div class="loading-state"><div class="loading-icon">'+ICON_SPIN+'</div>Cargando gastos...</div>';
   var enPapelera=papel_estado('gastos').viendo;
-  var [gastos,sucs]=await Promise.all([
-    apiList('/api/v1/gastos?limit=200&activo='+(!enPapelera)).catch(function(){return [];}),
+    var [gastos,sucs]=await Promise.all([
+    apiList('/api/v1/gastos?limit=5000&activo='+(!enPapelera)+fechaf_qs('fin')).catch(function(){return [];}),
     apiList('/api/v1/configuracion/sucursales').catch(function(){return [];}),
   ]);
   window._finGastos=gastos; window._finGastosSucs=sucs;
   var total=gastos.reduce(function(a,g){return a+Number(g.monto||0);},0);
-  cont.innerHTML='<div class="kpi-row">'+kpi('Gastos registrados',''+gastos.length,'','info')+kpi('Total',fmtPeso(total),'','danger')+'</div>'
+  cont.innerHTML=fechaf_barra('fin','fin_gastos_cargar')
+    +'<div class="kpi-row">'+kpi('Gastos registrados',''+gastos.length,'','info')+kpi('Total',fmtPeso(total),'','danger')
+    +kpi('Ticket promedio',fmtPeso(gastos.length?total/gastos.length:0),'por gasto','info')+'</div>'
     +'<div id="gastos-papel-tabs">'+papel_tabs_html('gastos','gastos_papel_cambiar')+'</div>'
     +'<div id="gastos-papel-bar">'+(enPapelera?papel_bulk_bar_html('gastos','gasto','gastos_reactivar_masivo'):'')+'</div>'
     +tableWrap(enPapelera?['','Fecha','Categoría','Área','Sucursal','Descripción','Monto','Forma de pago','']:['Fecha','Categoría','Área','Sucursal','Descripción','Monto','Forma de pago','Usuario',''],
@@ -10891,7 +10941,7 @@ async function fin_gastos_cargar(){
           +'<td>'+(FORMA_PAGO_LABELS[g.formaPago]||g.formaPago)+'</td>'
           +(enPapelera?'':'<td>'+(g.usuario?g.usuario.nombre:'—')+'</td>')
           +'<td>'+acciones+'</td></tr>';
-      }).join(''):emptyRow(9,enPapelera?'La papelera está vacía.':'Sin gastos registrados.'));
+      }).join(''):emptyRow(9,enPapelera?'La papelera está vacía.':'Sin gastos en este período.'));
 }
 function gastos_papel_cambiar(viendo){ papel_cambiar_vista('gastos', viendo); fin_gastos_cargar(); }
 function gastos_papel_bar_refrescar(){
@@ -10955,9 +11005,7 @@ function gasto_form_html(g, esEdicion){
     +servs.map(function(s){return '<option value="'+s.id+'"'+(g.servicioContratadoId===s.id?' selected':'')+'>'+s.nombre+'</option>';}).join('')+'</select>'
     +'<button type="button" class="btn btn-ghost btn-sm" title="Dar de alta un servicio contratado nuevo" onclick="gasto_servicio_nuevo()">+</button></div></div>'
     +'<div class="form-group full"><label>Descripción</label><input id="ga-desc" value="'+(g.descripcion||'')+'"/></div>'
-    +(esEdicion
-      ?'<div class="form-group full" style="font-size:12px;color:var(--text2)">Forma de pago: '+(FORMA_PAGO_LABELS[g.formaPago]||g.formaPago)+' — no se puede cambiar después de creado.</div>'
-      :'<div class="form-group full" id="ga-fp"></div>')
+    +'<div class="form-group full" id="ga-fp"></div>'
     +'</div>';
 }
 async function gasto_cargar_listas_form(){
@@ -10983,7 +11031,7 @@ async function modal_gasto_nuevo(){
   openModal('<h3 class="modal-title">Nuevo gasto</h3>'
     +gasto_form_html()
     +'<div class="modal-footer"><button class="btn btn-primary" onclick="gasto_guardar()">Guardar</button><button class="btn btn-ghost" onclick="closeModal()">Cancelar</button></div>');
-  fp_selector_init('ga-fp');
+  fp_selector_init('ga-fp',{dividir:true});
 }
 async function modal_gasto_editar(id){
   var g=(window._finGastos||[]).find(function(x){return x.id===id;});
@@ -10992,6 +11040,7 @@ async function modal_gasto_editar(id){
   openModal('<h3 class="modal-title">Editar gasto</h3>'
     +gasto_form_html(g, true)
     +'<div class="modal-footer"><button class="btn btn-primary" onclick="gasto_editar_guardar(\''+id+'\')">Guardar cambios</button><button class="btn btn-ghost" onclick="closeModal()">Cancelar</button></div>');
+  fp_selector_init('ga-fp',{forma:g.formaPago, cajaSesionId:g.cajaSesionId});
 }
 function gasto_leer_form(){
   return {
@@ -11010,8 +11059,8 @@ async function gasto_guardar(){
   if(!data.categoria){ showToast('Categoría requerida','danger'); return; }
   if(!data.monto||data.monto<=0){ showToast('Monto inválido','danger'); return; }
   var fp=fp_selector_valor('ga-fp');
-  if(fp.formaPago==='CAJA' && !fp.cajaSesionId){ showToast('No hay caja abierta para pagar este gasto','danger'); return; }
-  var r=await apiPost('/api/v1/gastos', Object.assign({}, data, { formaPago:fp.formaPago, cajaSesionId:fp.cajaSesionId, cotizacionOverride:cotizacion_override_obtener('gasto') }));
+  var fpErr=fp_validar(fp, data.monto); if(fpErr){ showToast(fpErr,'danger'); return; }
+  var r=await apiPost('/api/v1/gastos', Object.assign({}, data, { formaPago:fp.formaPago, cajaSesionId:fp.cajaSesionId, pagos:fp.dividido?fp.pagos:undefined, cotizacionOverride:cotizacion_override_obtener('gasto') }));
   if(r.error){ showToast(r.message||'Error','danger'); return; }
   showToast('Gasto registrado ✅','ok'); closeModal(); await fin_gastos_cargar();
 }
@@ -11019,7 +11068,9 @@ async function gasto_editar_guardar(id){
   var data=gasto_leer_form();
   if(!data.categoria){ showToast('Categoría requerida','danger'); return; }
   if(!data.monto||data.monto<=0){ showToast('Monto inválido','danger'); return; }
-  var r=await apiPut('/api/v1/gastos/'+id, data);
+  var fp=fp_selector_valor('ga-fp');
+  var fpErr=fp_validar(fp, data.monto); if(fpErr){ showToast(fpErr,'danger'); return; }
+  var r=await apiPut('/api/v1/gastos/'+id, Object.assign({}, data, { formaPago:fp.formaPago, cajaSesionId:fp.cajaSesionId }));
   if(r.error){ showToast(r.message||'Error','danger'); return; }
   showToast('Gasto actualizado ✅','ok'); closeModal(); await fin_gastos_cargar();
 }
@@ -14329,7 +14380,7 @@ MODULES.auditoria = async function(){
   if(!canAccess('auditoria')){ main.innerHTML='<div class="perm-denied"><div class="icon">🔒</div><h3>Sin acceso</h3></div>'; return; }
   main.innerHTML='<div class="loading-state"><div class="loading-icon">'+ICON_SPIN+'</div>Cargando auditoría...</div>';
   try {
-    var r=await apiGet('/api/v1/auditoria?limit=100');
+    var r=await apiGet('/api/v1/auditoria?limit=500'+fechaf_qs('auditoria'));
     var rows=r.data||[];
     window._aud_rows=rows;
     main.innerHTML=pageHeader('Auditoría','','')
@@ -14338,9 +14389,7 @@ MODULES.auditoria = async function(){
       +'<select id="aud-f-accion" onchange="aud_filtrar()" style="'+COMPRAS_SEL_STYLE+'"><option value="">Todas las acciones</option>'
       +['producto.precio','producto.stock_manual','venta.precio_linea','venta.descuento_total','venta.edicion','fichaje.correccion','caja.cierre_forzado'].map(function(a){return '<option value="'+a+'">'+a+'</option>';}).join('')
       +'</select>'
-      +'<input id="aud-f-desde" type="date" onchange="aud_filtrar()" title="Desde" style="'+COMPRAS_SEL_STYLE+'"/>'
-      +'<span style="font-size:12px;color:var(--text2)">a</span>'
-      +'<input id="aud-f-hasta" type="date" onchange="aud_filtrar()" title="Hasta" style="'+COMPRAS_SEL_STYLE+'"/>'
+      +fechaf_html('auditoria','aud_filtrar')
       +'<button type="button" class="btn btn-ghost btn-sm" onclick="aud_filtro_limpiar()">Limpiar filtros</button>'
       +'</div>'
       +'<div id="aud-content">'+aud_tabla_html(rows)+'</div>';
@@ -14427,9 +14476,7 @@ async function aud_ver_detalle(id){
 }
 async function aud_filtrar(){
   var accion=document.getElementById('aud-f-accion').value;
-  var desde=document.getElementById('aud-f-desde').value;
-  var hasta=document.getElementById('aud-f-hasta').value;
-  var qs='?limit=100'+(accion?'&accion='+encodeURIComponent(accion):'')+(desde?'&desde='+desde:'')+(hasta?'&hasta='+hasta:'');
+  var qs='?limit=500'+(accion?'&accion='+encodeURIComponent(accion):'')+fechaf_qs('auditoria');
   var r=await apiGet('/api/v1/auditoria'+qs).catch(function(){return {data:[]};});
   window._aud_rows=r.data||[];
   document.getElementById('aud-content').innerHTML=aud_tabla_html(r.data||[]);
@@ -14437,8 +14484,7 @@ async function aud_filtrar(){
 }
 function aud_filtro_limpiar(){
   document.getElementById('aud-f-accion').value='';
-  document.getElementById('aud-f-desde').value='';
-  document.getElementById('aud-f-hasta').value='';
+  fechaf_reset('auditoria');
   aud_filtrar();
 }
 function cfg_tab(btn,tab){
@@ -14474,6 +14520,13 @@ function cfg_tab_render(content, tab){
 // reescribe retroactivamente toda la historia vieja). Cada bump agrega una entrada arriba de
 // todo (más nueva primero) — además de loggear el detalle técnico en la memoria de siempre.
 var VERSIONES_CHANGELOG = [
+  { v:'2.111.1', fecha:'04/12/2026', cambios:[
+    'Un solo filtro de fechas en todo el sistema (Ventas, Finanzas, Compras, Clientes, Auditoría): Hoy, Esta semana, Semana pasada, Este mes, Mes pasado, Trimestre, Semestre, Este año o Personalizado, con flechas ‹ › para ir mes a mes y las fechas exactas a la vista.',
+    'Gastos e Ingresos: ahora se pueden pagar divididos (ej. parte de la caja y parte del Fondo) y corregir la forma de pago o el monto después de cargarlos.',
+    'Gastos, Ingresos, Facturas y Ventas muestran el ticket promedio del período.',
+    'El cierre de caja ahora descuenta los gastos, pagos y compras pagados con la caja (y suma ingresos y cobros), con el detalle en el reporte de cierre.',
+    'Caja y Modificar stock muestran todos los productos aunque tengas más de 500.',
+  ]},
   { v:'2.111.0', fecha:'26/11/2026', cambios:[
     'Inventario > ⚙ Columnas: nuevas columnas Costo AR$, Costo U$D, Precio U$D y Precio AR$ para ver los dos valores a la vez (con la cotización del día).',
     'Ahora podés cambiarle el nombre a cualquier columna de Inventario con el lápiz ✎ del panel ⚙ Columnas (ej. "Precio" → "CF", "Precio de lista" → "Lista"). Vacío vuelve al nombre original.',

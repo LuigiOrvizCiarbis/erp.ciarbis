@@ -64,15 +64,17 @@ export default async function ordenesVentaRoutes(fastify) {
   // todo el dataset al navegador. "Hoy" se calcula en horario de Argentina (UTC-3) sin importar
   // en qué zona horaria esté corriendo el servidor.
   fastify.get('/ordenes-venta/kpis', auth, async (req) => {
-    const { sucursalId } = req.query
+    const { sucursalId, desde, hasta } = req.query
     const AR_OFFSET_MS = 3 * 60 * 60 * 1000
     const nowAr = new Date(Date.now() - AR_OFFSET_MS)
     const hoyInicio = new Date(Date.UTC(nowAr.getUTCFullYear(), nowAr.getUTCMonth(), nowAr.getUTCDate(), 3, 0, 0))
     const hoyFin = new Date(hoyInicio.getTime() + 24 * 60 * 60 * 1000)
     const where = { tenantId: req.tenantId, ...(sucursalId && { sucursalId }) }
+    // total/sumaTotal respetan el período del filtro de fecha (desde/hasta); "hoy" es siempre hoy.
+    const wherePeriodo = { ...where, ...((desde || hasta) && { fecha: { ...(desde && { gte: new Date(desde) }), ...(hasta && { lte: new Date(hasta) }) } }) }
     const [total, sumaTotal, sumaHoy] = await Promise.all([
-      prisma.ordenVenta.count({ where }),
-      prisma.ordenVenta.aggregate({ where, _sum: { total: true } }),
+      prisma.ordenVenta.count({ where: wherePeriodo }),
+      prisma.ordenVenta.aggregate({ where: wherePeriodo, _sum: { total: true } }),
       prisma.ordenVenta.aggregate({ where: { ...where, fecha: { gte: hoyInicio, lt: hoyFin } }, _sum: { total: true } }),
     ])
     return { total, sumaTotal: Number(sumaTotal._sum.total || 0), ventasHoy: Number(sumaHoy._sum.total || 0) }

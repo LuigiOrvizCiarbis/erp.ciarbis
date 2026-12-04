@@ -10,6 +10,7 @@ import { prisma } from '../../lib/prisma.js'
 import { asegurarCuentaInterna, saldoCuentaInterna, registrarMovimientoCuentaInterna, validarCajaParaPago } from '../../lib/cuentasInternas.js'
 import { tituloCase } from '../../lib/textUtils.js'
 import { snapshotCotizacion } from '../../lib/cotizacion.js'
+import { registrarAuditoria } from '../../lib/auditoria.js'
 
 const servicioContratadoSchema = z.object({
   nombre: z.string().min(1),
@@ -38,6 +39,7 @@ const gastoSchema = z.object({
   servicioContratadoId: z.string().nullable().optional(),
   activo: z.boolean().optional(), // permite reactivar un gasto pausado vía PUT
   cotizacionOverride: z.object({ tipo: z.string(), valor: z.number().positive() }).optional(),
+  pagos: z.array(z.object({ formaPago: z.enum(['CAJA', 'FONDO', 'TRANSFERENCIA_DUENO']), monto: z.number().positive() })).min(2).max(3).optional(), // pago dividido
 })
 
 // Ingreso manual (Feature 3b) — espejo exacto de gastoSchema para el lado "Haber": ingresos
@@ -54,7 +56,139 @@ const ingresoSchema = z.object({
   clienteId: z.string().nullable().optional(),
   activo: z.boolean().optional(),
   cotizacionOverride: z.object({ tipo: z.string(), valor: z.number().positive() }).optional(),
+  pagos: z.array(z.object({ formaPago: z.enum(['CAJA', 'FONDO', 'TRANSFERENCIA_DUENO']), monto: z.number().positive() })).min(2).max(3).optional(), // pago dividido
 })
+
+// ── Alta / edición de Gasto e Ingreso (espejos) ──────────────────────────────
+// Gasto: sale plata (EGRESO de Fondo/Transferencia, o del cajón si es CAJA).
+// Ingreso: entra plata (INGRESO). La caja no lleva movimientos propios: el cierre suma/resta
+// los registros con formaPago CAJA + cajaSesionId (ver lib/cajaMovimientos.js).
+const MOV_CFG = {
+  gasto: { model: 'gasto', schema: gastoSchema, mov: 'EGRESO', contra: 'INGRESO', label: 'Gasto', noEncontrado: 'Gasto no encontrado.' },
+  ingreso: { model: 'ingreso', schema: ingresoSchema, mov: 'INGRESO', contra: 'EGRESO', label: 'Ingreso', noEncontrado: 'Ingreso no encontrado.' },
+}
+const FORMA_LABEL = { CAJA: 'Caja', FONDO: 'Fondo', TRANSFERENCIA_DUENO: 'Transferencia Dueño' }
+const errResp = (reply, status, error, message) => reply.status(status).send({ error, message })
+const fmtArs = (n) => '$' + Number(n).toLocaleString('es-AR', { maximumFractionDigits: 2 })
+
+// Pago dividido (body.pagos, 2-3 partes de distinta forma de pago): se guarda un registro por
+// parte, con la misma categoría y la descripción indicando el reparto — así el arqueo de caja,
+// el saldo del Fondo y el libro contable cuadran sin lógica extra.
+async function crearMovContable(kind, req, reply) {
+  const cfg = MOV_CFG[kind]
+  const body = cfg.schema.safeParse(req.body)
+  if (!body.success) return errResp(reply, 400, 'validation_error', body.error.issues[0].message)
+  const { formaPago, cajaSesionId, activo, cotizacionOverride, pagos, ...data } = body.data
+
+  const partes = pagos?.length ? pagos : [{ formaPago, monto: data.monto }]
+  if (pagos?.length) {
+    const suma = Math.round(pagos.reduce((s, p) => s + p.monto, 0) * 100) / 100
+    if (Math.abs(suma - data.monto) > 0.009) return errResp(reply, 400, 'validation_error', `Las partes suman ${fmtArs(suma)} y el total es ${fmtArs(data.monto)}.`)
+    if (new Set(pagos.map(p => p.formaPago)).size !== pagos.length) return errResp(reply, 400, 'validation_error', 'Cada parte tiene que ser de una forma de pago distinta.')
+  }
+  if (req.user.rol !== 'ADMIN' && partes.some(p => p.formaPago !== 'CAJA')) {
+    return errResp(reply, 403, 'forbidden', 'Solo un admin puede usar el Fondo o Transferencia Dueño.')
+  }
+  let caja = null
+  if (partes.some(p => p.formaPago === 'CAJA')) {
+    try { caja = await validarCajaParaPago(req, cajaSesionId) }
+    catch (e) { return reply.status(e.status || 500).send(e.body || { error: 'error', message: e.message }) }
+  }
+  const detalleSplit = partes.length > 1
+    ? 'Pago dividido: ' + partes.map(p => FORMA_LABEL[p.formaPago] + ' ' + fmtArs(p.monto)).join(' + ') + ' (total ' + fmtArs(data.monto) + ')'
+    : null
+  const descripcion = detalleSplit ? [data.descripcion, detalleSplit].filter(Boolean).join(' — ') : data.descripcion
+
+  const cots = await Promise.all(partes.map(p => snapshotCotizacion(req.tenantId, p.monto, cotizacionOverride)))
+  const creados = await prisma.$transaction(async (tx) => {
+    const out = []
+    for (let k = 0; k < partes.length; k++) {
+      const p = partes[k]
+      out.push(await tx[cfg.model].create({
+        data: { tenantId: req.tenantId, usuarioId: req.user.id, ...data, descripcion, monto: p.monto, formaPago: p.formaPago, cajaSesionId: p.formaPago === 'CAJA' ? caja.id : null, ...cots[k] },
+      }))
+      if (p.formaPago !== 'CAJA') {
+        await registrarMovimientoCuentaInterna({
+          tenantId: req.tenantId, tipoCuenta: p.formaPago, tipoMovimiento: cfg.mov,
+          monto: p.monto, concepto: cfg.label + ': ' + data.categoria, usuarioId: req.user.id,
+        }, tx)
+      }
+    }
+    return out
+  })
+  return reply.status(201).send({ ...creados[0], partes: creados })
+}
+
+// Edición: los campos descriptivos se cambian libres; forma de pago / monto / caja revierten lo
+// movido en la cuenta anterior (Fondo/Transferencia) y lo aplican en la nueva, con auditoría.
+async function editarMovContable(kind, req, reply) {
+  const cfg = MOV_CFG[kind]
+  const body = parcial(cfg.schema).safeParse(req.body)
+  if (!body.success) return errResp(reply, 400, 'validation_error', body.error.issues[0].message)
+  const { formaPago, cajaSesionId, pagos, cotizacionOverride, ...data } = body.data
+  const actual = await prisma[cfg.model].findFirst({ where: { id: req.params.id, tenantId: req.tenantId } })
+  if (!actual) return errResp(reply, 404, 'not_found', cfg.noEncontrado)
+
+  const montoAntes = Number(actual.monto)
+  const nuevaForma = formaPago || actual.formaPago
+  const nuevoMonto = data.monto != null ? data.monto : montoAntes
+  const nuevaCajaId = nuevaForma === 'CAJA' ? (cajaSesionId || (actual.formaPago === 'CAJA' ? actual.cajaSesionId : null)) : null
+  const cambiaPago = nuevaForma !== actual.formaPago || Math.abs(nuevoMonto - montoAntes) > 0.009 || nuevaCajaId !== actual.cajaSesionId
+
+  if (!cambiaPago) {
+    const { monto, ...resto } = data
+    await prisma[cfg.model].update({ where: { id: actual.id }, data: resto })
+    return prisma[cfg.model].findUnique({ where: { id: actual.id } })
+  }
+
+  if (!actual.activo) return errResp(reply, 409, 'inactivo', 'Reactivalo antes de cambiar la forma de pago o el monto.')
+  if (req.user.rol !== 'ADMIN' && (nuevaForma !== 'CAJA' || actual.formaPago !== 'CAJA')) {
+    return errResp(reply, 403, 'forbidden', 'Solo un admin puede mover plata del Fondo o Transferencia Dueño.')
+  }
+  // Si era de una caja ya cerrada se permite corregirlo (caso real: gastos pagados con Fondo
+  // cargados como Caja): el arqueo guardado de ese día no se recalcula y queda la auditoría.
+  // Lo que no se puede es dejarlo en Caja con otro monto si esa caja ya cerró.
+  if (nuevaForma === 'CAJA' && nuevaCajaId === actual.cajaSesionId && actual.cajaSesionId) {
+    const cajaVieja = await prisma.cajaSesion.findFirst({ where: { id: actual.cajaSesionId, tenantId: req.tenantId }, select: { estado: true } })
+    if (cajaVieja && cajaVieja.estado === 'CERRADA') {
+      return errResp(reply, 409, 'caja_cerrada', 'Esa caja ya se cerró: no se puede cambiar el monto que salió de ella. Podés pasarlo a Fondo/Transferencia o cargar un ajuste.')
+    }
+  } else if (nuevaForma === 'CAJA') {
+    if (!nuevaCajaId) return errResp(reply, 400, 'validation_error', 'No hay una caja abierta de la que salga la plata.')
+    try { await validarCajaParaPago(req, nuevaCajaId) }
+    catch (e) { return reply.status(e.status || 500).send(e.body || { error: 'error', message: e.message }) }
+  }
+
+  const categoria = data.categoria || actual.categoria
+  const cotVal = actual.cotizacionValor != null ? Number(actual.cotizacionValor) : null
+  const actualizado = await prisma.$transaction(async (tx) => {
+    if (actual.formaPago !== 'CAJA') {
+      await registrarMovimientoCuentaInterna({
+        tenantId: req.tenantId, tipoCuenta: actual.formaPago, tipoMovimiento: cfg.contra,
+        monto: montoAntes, concepto: 'Corrección ' + cfg.label.toLowerCase() + ': ' + categoria, usuarioId: req.user.id,
+      }, tx)
+    }
+    if (nuevaForma !== 'CAJA') {
+      await registrarMovimientoCuentaInterna({
+        tenantId: req.tenantId, tipoCuenta: nuevaForma, tipoMovimiento: cfg.mov,
+        monto: nuevoMonto, concepto: cfg.label + ': ' + categoria + ' (corregido)', usuarioId: req.user.id,
+      }, tx)
+    }
+    return tx[cfg.model].update({
+      where: { id: actual.id },
+      data: {
+        ...data, monto: nuevoMonto, formaPago: nuevaForma, cajaSesionId: nuevaCajaId,
+        ...(cotVal ? { montoUSD: Math.round((nuevoMonto / cotVal) * 100) / 100 } : {}),
+      },
+    })
+  })
+  await registrarAuditoria({
+    tenantId: req.tenantId, userId: req.user.id, req,
+    accion: kind + '.cambio_pago', entidad: cfg.label, entidadId: actual.id,
+    detalle: { antes: { formaPago: actual.formaPago, monto: montoAntes }, despues: { formaPago: nuevaForma, monto: nuevoMonto } },
+  })
+  return actualizado
+}
 
 export default async function contableRoutes(fastify) {
   const auth = { preHandler: [fastify.verifyJWT, fastify.verifyTenant] }
@@ -86,51 +220,13 @@ export default async function contableRoutes(fastify) {
     })
   })
 
-  // ── POST /gastos ───────────────────────────────────────────
-  fastify.post('/gastos', puedeGastar, async (req, reply) => {
-    const body = gastoSchema.safeParse(req.body)
-    if (!body.success) return reply.status(400).send({ error: 'validation_error', message: body.error.issues[0].message })
-    const { formaPago, cajaSesionId, activo, cotizacionOverride, ...data } = body.data
-
-    if (formaPago === 'FONDO' && req.user.rol !== 'ADMIN') {
-      return reply.status(403).send({ error: 'forbidden', message: 'Solo un admin puede pagar gastos desde el Fondo.' })
-    }
-    if (formaPago === 'TRANSFERENCIA_DUENO' && req.user.rol !== 'ADMIN') {
-      return reply.status(403).send({ error: 'forbidden', message: 'Solo un admin puede pagar gastos por Transferencia Dueño.' })
-    }
-    let caja = null
-    if (formaPago === 'CAJA') {
-      try { caja = await validarCajaParaPago(req, cajaSesionId) }
-      catch (e) { return reply.status(e.status || 500).send(e.body || { error: 'error', message: e.message }) }
-    }
-    const cotizacion = await snapshotCotizacion(req.tenantId, data.monto, cotizacionOverride)
-
-    const gasto = await prisma.$transaction(async (tx) => {
-      const g = await tx.gasto.create({
-        data: { tenantId: req.tenantId, usuarioId: req.user.id, formaPago, cajaSesionId: caja?.id, ...data, ...cotizacion },
-      })
-      if (formaPago !== 'CAJA') {
-        await registrarMovimientoCuentaInterna({
-          tenantId: req.tenantId, tipoCuenta: formaPago, tipoMovimiento: 'EGRESO',
-          monto: data.monto, concepto: 'Gasto: ' + data.categoria, usuarioId: req.user.id,
-        }, tx)
-      }
-      return g
-    })
-    return reply.status(201).send(gasto)
-  })
+  // ── POST /gastos ── (admite pago dividido: body.pagos = [{formaPago, monto}, ...])
+  fastify.post('/gastos', puedeGastar, (req, reply) => crearMovContable('gasto', req, reply))
 
   // ── PUT /gastos/:id ─────────────────────────────────────────
-  // No permite cambiar formaPago/cajaSesionId (ya movió el saldo de Fondo/Transferencia/Caja al
-  // crearse — reabrir eso queda fuera de alcance) — solo los campos descriptivos + reactivar.
-  fastify.put('/gastos/:id', puedeGastar, async (req, reply) => {
-    const body = parcial(gastoSchema).safeParse(req.body)
-    if (!body.success) return reply.status(400).send({ error: 'validation_error', message: body.error.issues[0].message })
-    const { formaPago, cajaSesionId, ...data } = body.data
-    const r = await prisma.gasto.updateMany({ where: { id: req.params.id, tenantId: req.tenantId }, data })
-    if (r.count === 0) return reply.status(404).send({ error: 'not_found', message: 'Gasto no encontrado.' })
-    return prisma.gasto.findUnique({ where: { id: req.params.id } })
-  })
+  // Desde V2.111.1 permite corregir forma de pago y monto: revierte lo movido en Fondo/Transferencia
+  // y lo aplica a la nueva cuenta; si pasa a Caja tiene que ser una caja abierta.
+  fastify.put('/gastos/:id', puedeGastar, (req, reply) => editarMovContable('gasto', req, reply))
 
   // ── DELETE /gastos/:id (soft) ───────────────────────────────
   fastify.delete('/gastos/:id', puedeGastar, async (req, reply) => {
@@ -214,47 +310,9 @@ export default async function contableRoutes(fastify) {
     })
   })
 
-  fastify.post('/ingresos', puedeGastar, async (req, reply) => {
-    const body = ingresoSchema.safeParse(req.body)
-    if (!body.success) return reply.status(400).send({ error: 'validation_error', message: body.error.issues[0].message })
-    const { formaPago, cajaSesionId, activo, cotizacionOverride, ...data } = body.data
+  fastify.post('/ingresos', puedeGastar, (req, reply) => crearMovContable('ingreso', req, reply))
 
-    if (formaPago === 'FONDO' && req.user.rol !== 'ADMIN') {
-      return reply.status(403).send({ error: 'forbidden', message: 'Solo un admin puede registrar ingresos al Fondo.' })
-    }
-    if (formaPago === 'TRANSFERENCIA_DUENO' && req.user.rol !== 'ADMIN') {
-      return reply.status(403).send({ error: 'forbidden', message: 'Solo un admin puede registrar ingresos por Transferencia Dueño.' })
-    }
-    let caja = null
-    if (formaPago === 'CAJA') {
-      try { caja = await validarCajaParaPago(req, cajaSesionId) }
-      catch (e) { return reply.status(e.status || 500).send(e.body || { error: 'error', message: e.message }) }
-    }
-    const cotizacion = await snapshotCotizacion(req.tenantId, data.monto, cotizacionOverride)
-
-    const ingreso = await prisma.$transaction(async (tx) => {
-      const i = await tx.ingreso.create({
-        data: { tenantId: req.tenantId, usuarioId: req.user.id, formaPago, cajaSesionId: caja?.id, ...data, ...cotizacion },
-      })
-      if (formaPago !== 'CAJA') {
-        await registrarMovimientoCuentaInterna({
-          tenantId: req.tenantId, tipoCuenta: formaPago, tipoMovimiento: 'INGRESO',
-          monto: data.monto, concepto: 'Ingreso: ' + data.categoria, usuarioId: req.user.id,
-        }, tx)
-      }
-      return i
-    })
-    return reply.status(201).send(ingreso)
-  })
-
-  fastify.put('/ingresos/:id', puedeGastar, async (req, reply) => {
-    const body = parcial(ingresoSchema).safeParse(req.body)
-    if (!body.success) return reply.status(400).send({ error: 'validation_error', message: body.error.issues[0].message })
-    const { formaPago, cajaSesionId, ...data } = body.data
-    const r = await prisma.ingreso.updateMany({ where: { id: req.params.id, tenantId: req.tenantId }, data })
-    if (r.count === 0) return reply.status(404).send({ error: 'not_found', message: 'Ingreso no encontrado.' })
-    return prisma.ingreso.findUnique({ where: { id: req.params.id } })
-  })
+  fastify.put('/ingresos/:id', puedeGastar, (req, reply) => editarMovContable('ingreso', req, reply))
 
   fastify.delete('/ingresos/:id', puedeGastar, async (req, reply) => {
     const r = await prisma.ingreso.updateMany({ where: { id: req.params.id, tenantId: req.tenantId }, data: { activo: false } })
