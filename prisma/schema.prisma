@@ -72,6 +72,7 @@ model Tenant {
   users           User[]
   sucursales      Sucursal[]
   productos       Producto[]
+  imagenesArchivo ImagenArchivo[]
   clientes        Cliente[]
   proveedores     Proveedor[]
   ordVentas       OrdenVenta[]
@@ -2298,4 +2299,20 @@ model OrdenTallerEvento {
 
   @@index([ordenId])
   @@map("ordenes_taller_eventos")
+}
+
+// V2.113.0 — Imágenes de productos/variantes guardadas como archivo binario (antes iban como
+// data URI base64 dentro de Producto.imagenes). Se sirven públicas en /media/<id> (las usa el
+// ERP y, vía vinculación, BIMS ECOMM). Producto.imagenes / ProductoVariante.imagen guardan la URL.
+model ImagenArchivo {
+  id       String   @id @default(cuid())
+  tenantId String
+  tenant   Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  mime     String
+  datos    Bytes
+  bytes    Int
+  creadoEn DateTime @default(now())
+
+  @@index([tenantId])
+  @@map("imagenes_archivos")
 }

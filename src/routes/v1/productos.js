@@ -8,6 +8,7 @@ import * as XLSX from 'xlsx'
 import { prisma } from '../../lib/prisma.js'
 import { registrarAuditoria } from '../../lib/auditoria.js'
 import { tituloCase } from '../../lib/textUtils.js'
+import { normalizarImagenes, normalizarImagen } from '../../lib/imagenes.js'
 import { resolverSucursalStock, moverStock, fijarStockSucursal } from '../../lib/stock.js'
 import {
   NIVELES_UBICACION, ubicacionesSchema, ubicacionDe, ubicacionEfectiva, guardarUbicaciones,
@@ -691,6 +692,7 @@ export default async function productosRoutes(fastify) {
     }
     body.data.nombre = tituloCase(body.data.nombre)
     normalizarUmPorPeso(body.data)
+    body.data.imagenes = await normalizarImagenes(req.tenantId, body.data.imagenes)
     if (req.body.impuesto === undefined) body.data.impuesto = await ivaDefault(req.tenantId)
 
     // activo:true en las 3 — un producto en Papelera "no existe realmente" para quien está
@@ -766,6 +768,7 @@ export default async function productosRoutes(fastify) {
       return reply.status(400).send({ error: 'validation_error', message: body.error.issues[0].message })
     }
     normalizarUmPorPeso(body.data)
+    if (body.data.imagenes !== undefined) body.data.imagenes = await normalizarImagenes(req.tenantId, body.data.imagenes)
 
     // Si cambia SKU, verificar unicidad
     // activo:true — mismo criterio que en el POST, ver comentario ahí.
@@ -1082,6 +1085,7 @@ export default async function productosRoutes(fastify) {
     if (skuExists) return reply.status(409).send({ error: 'sku_taken', message: 'El SKU de variante ya existe.' })
 
     const { sucursalId: sucPedida, stock: stockInicial, ubicaciones, ...datosVariante } = body.data
+    if (datosVariante.imagen !== undefined) datosVariante.imagen = await normalizarImagen(req.tenantId, datosVariante.imagen)
     const sucursalId = stockInicial ? await resolverSucursalStock(prisma, req.tenantId, sucPedida, req.user) : null
     const variante = await prisma.$transaction(async (tx) => {
       const v = await tx.productoVariante.create({
@@ -1108,6 +1112,7 @@ export default async function productosRoutes(fastify) {
     // `stock` acá es "lo que hay de esta variante en la sucursal" — se fija con
     // fijarStockSucursal (mueve la diferencia y el total se ajusta solo), nunca pisando el total.
     const { stock, sucursalId: sucPedida, ubicaciones, ...datos } = body.data
+    if (datos.imagen !== undefined) datos.imagen = await normalizarImagen(req.tenantId, datos.imagen)
     const actual = await prisma.productoVariante.findFirst({ where: { id: req.params.varianteId, productoId: req.params.id, tenantId: req.tenantId } })
     if (!actual) return reply.status(404).send({ error: 'not_found', message: 'Variante no encontrada.' })
     await prisma.$transaction(async (tx) => {

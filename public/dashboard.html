@@ -581,6 +581,28 @@ tr:hover td{background:rgba(255,255,255,.015)}
 /* ── MODAL ── */
 .modal-overlay{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:200;display:none;align-items:center;justify-content:center;padding:1rem}
 .modal-overlay.open{display:flex}
+/* V2.113.0 galería de imágenes / recorte: capas propias encima del modal (z 200) y debajo de los toasts (z 9999) */
+.img-capa{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:1000;display:flex;align-items:center;justify-content:center;padding:12px}
+.img-capa-box{background:var(--surface);color:var(--text);border-radius:14px;padding:20px;width:100%;max-height:94vh;overflow:auto;box-shadow:0 20px 50px rgba(0,0,0,.3)}
+.gal-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.gal-grid.gal-una{grid-template-columns:1fr;max-width:280px;margin:0 auto}
+.gal-tile{position:relative;aspect-ratio:1;border-radius:10px;overflow:hidden;border:1px solid var(--border);background:var(--surface2)}
+.gal-tile img{width:100%;height:100%;object-fit:cover;display:block}
+.gal-grid:not(.gal-una) .gal-principal{grid-column:1/3;grid-row:1/3}
+.gal-principal{border:2px solid var(--accent)}
+.gal-vacia{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:12px;color:var(--text3);border-style:dashed;cursor:pointer}
+.gal-vacia.gal-libre{cursor:default;opacity:.45}
+.gal-badge{position:absolute;top:6px;left:6px;background:var(--accent);color:#fff;font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px}
+.gal-acciones{position:absolute;left:0;right:0;bottom:0;display:flex;justify-content:center;gap:4px;padding:5px;background:linear-gradient(transparent,rgba(0,0,0,.6))}
+.gal-acciones button{border:0;border-radius:6px;background:rgba(255,255,255,.92);color:#111;font-size:12px;min-width:26px;height:26px;cursor:pointer}
+.gal-tile[draggable=true]{cursor:grab}
+.rc-zona{position:relative;touch-action:none;background:#111}
+.rc-clip{position:absolute;inset:0;overflow:hidden;border-radius:6px}
+.rc-sombra{position:absolute;box-shadow:0 0 0 9999px rgba(0,0,0,.55);pointer-events:none}
+.rc-caja{position:absolute;outline:2px solid #fff;cursor:move;touch-action:none}
+.rc-h{position:absolute;width:14px;height:14px;background:#fff;border:2px solid var(--accent);border-radius:3px;touch-action:none}
+.rc-nw{left:-7px;top:-7px;cursor:nwse-resize}.rc-ne{right:-7px;top:-7px;cursor:nesw-resize}.rc-se{right:-7px;bottom:-7px;cursor:nwse-resize}.rc-sw{left:-7px;bottom:-7px;cursor:nesw-resize}
+.rc-n{left:50%;top:-7px;margin-left:-7px;cursor:ns-resize}.rc-s{left:50%;bottom:-7px;margin-left:-7px;cursor:ns-resize}.rc-e{right:-7px;top:50%;margin-top:-7px;cursor:ew-resize}.rc-w{left:-7px;top:50%;margin-top:-7px;cursor:ew-resize}
 .modal{background:var(--surface);border:1px solid var(--border);border-radius:18px;padding:1.75rem;width:100%;max-width:600px;max-height:85vh;overflow-y:auto;overflow-x:hidden;box-shadow:0 16px 64px rgba(0,0,0,.5)}
 /* Modificador para modales con tablas anchas (ej. modificación de stock masiva) — sigue acotado
    por max-width:100% del .modal-overlay así que en mobile/tablet se achica igual, ahí es donde
@@ -919,11 +941,11 @@ body.ia-on #soporte-chat-panel{bottom:144px}
       <div class="sidebar-version">
         <div class="sidebar-version-full">
           <div style="opacity:.75">Powered by BIMS ERP</div>
-          <div>V2.112.1</div>
+          <div>V2.113.0</div>
         </div>
         <div class="sidebar-version-mini">
           <div>CIARBIS©</div>
-          <div>V2.112.1</div>
+          <div>V2.113.0</div>
         </div>
       </div>
     </div>
@@ -2354,6 +2376,12 @@ function closeConfirm(){ document.getElementById('confirm-modal').classList.remo
 // Cerrar el modal abierto con Esc (siempre) o Espacio (solo si el foco no está en un campo
 // de texto — si no, rompería el tipeo de cualquier comentario/motivo con espacios).
 document.addEventListener('keydown', function(e){
+  // Galería / recorte de imágenes (V2.113.0): Esc cierra esa capa, nunca el modal de abajo.
+  var capa=document.querySelector('.img-capa');
+  if(capa){
+    if(e.key==='Escape'){ e.preventDefault(); if(document.getElementById('capa-recorte')) img_recorte_cancelar(); else galeria_cancelar(); }
+    return;
+  }
   var modalOpen = document.getElementById('modal').classList.contains('open');
   var confirmOpen = document.getElementById('confirm-modal').classList.contains('open');
   if(!modalOpen && !confirmOpen) return;
@@ -3665,7 +3693,7 @@ async function modal_prod_nuevo(codigoBarrasPrecargado){
   window._pnSkuTocado = false;
   window._pn_variantes_staged = [];
   window._pvSkuTocado = false;
-  window._pn_imagen_portada = null;
+  window._pn_imagenes = [];
   window._pv_imagen_staged = null;
   openModal('<h3 class="modal-title">Nuevo producto</h3>'
     +'<div id="pn-imagen-wrap" style="margin-bottom:14px">'+pn_imagen_portada_html()+'</div>'
@@ -3705,43 +3733,29 @@ async function modal_prod_nuevo(codigoBarrasPrecargado){
   ubic_form_cargar('pn');
   lp_hint_form('pn');
 }
-// ── Imagen de portada (Nuevo producto) — se sube a un data URI en memoria (window._pn_imagen_portada)
+// ── Imágenes (Nuevo producto) — galería V2.113.0: se suben al confirmar la galería (URLs /media en window._pn_imagenes)
 // y recién se manda al backend cuando se guarda el producto, junto con el resto del form. ──
 function pn_imagen_portada_html(){
-  var img=window._pn_imagen_portada;
-  return '<div style="display:flex;align-items:center;gap:12px">'
-    +(img?'<img src="'+img+'" style="width:64px;height:64px;border-radius:10px;object-fit:cover;border:1px solid var(--border)"/>'
-      :'<div style="width:64px;height:64px;border-radius:10px;background:var(--surface2);display:flex;align-items:center;justify-content:center;font-size:22px;color:var(--text3)">📷</div>')
-    +'<div><div style="font-weight:600;margin-bottom:4px;font-size:13px">Imagen de portada</div>'
-    +'<button type="button" class="btn btn-ghost btn-sm" onclick="pn_imagen_subir()">'+(img?'Cambiar':'Subir imagen')+'</button>'
-    +(img?' <button type="button" class="btn btn-ghost btn-sm" onclick="pn_imagen_quitar()">Quitar</button>':'')
-    +'</div></div>';
+  return img_resumen_html(window._pn_imagenes, 'pn_imagenes_editar()', 'Imágenes del producto');
 }
-function pn_imagen_subir(){
-  pickImagen(function(dataUri){
-    window._pn_imagen_portada=dataUri;
-    document.getElementById('pn-imagen-wrap').innerHTML=pn_imagen_portada_html();
-  });
+function pn_imagenes_editar(){
+  galeria_abrir({ titulo:'Imágenes del producto', max:IMG_MAX_PRODUCTO, imagenes:window._pn_imagenes, alConfirmar:function(urls){
+    window._pn_imagenes=urls;
+    var w=document.getElementById('pn-imagen-wrap'); if(w) w.innerHTML=pn_imagen_portada_html();
+    showToast(urls.length?(urls.length===1?'Imagen lista ✅ — se guarda al crear el producto':urls.length+' imágenes listas ✅ — se guardan al crear el producto'):'Imágenes quitadas','ok');
+  }});
 }
-function pn_imagen_quitar(){
-  window._pn_imagen_portada=null;
-  document.getElementById('pn-imagen-wrap').innerHTML=pn_imagen_portada_html();
-}
+
 // ── Imagen por variante (opcional) — si no se carga, la variante hereda la portada del producto. ──
 function pv_imagen_staged_html(){
-  var img=window._pv_imagen_staged;
-  return '<div style="display:flex;align-items:center;gap:10px;font-size:12px">'
-    +(img?'<img src="'+img+'" style="width:36px;height:36px;border-radius:8px;object-fit:cover;border:1px solid var(--border)"/>':'')
-    +'<button type="button" class="btn btn-ghost btn-sm" onclick="pv_imagen_subir()">'+(img?'Cambiar imagen de la variante':'📷 Imagen de la variante (opcional)')+'</button>'
-    +(img?' <button type="button" class="btn btn-ghost btn-sm" onclick="pv_imagen_quitar()">Quitar</button>':'')
-    +'<span style="color:var(--text3)">Si no cargás una, usa la imagen de portada</span>'
-    +'</div>';
+  return img_resumen_html(window._pv_imagen_staged?[window._pv_imagen_staged]:[], 'pv_imagen_subir()', 'Imagen de la variante (opcional — si no cargás una, usa la principal del producto)', 1);
 }
 function pv_imagen_subir(){
-  pickImagen(function(dataUri){
-    window._pv_imagen_staged=dataUri;
-    document.getElementById('pv-imagen-wrap').innerHTML=pv_imagen_staged_html();
-  });
+  galeria_abrir({ titulo:'Imagen de la variante', max:1, imagenes:window._pv_imagen_staged?[window._pv_imagen_staged]:[], alConfirmar:function(urls){
+    window._pv_imagen_staged=urls[0]||null;
+    var w=document.getElementById('pv-imagen-wrap'); if(w) w.innerHTML=pv_imagen_staged_html();
+    if(urls[0]) showToast('Imagen de la variante lista ✅','ok');
+  }});
 }
 function pv_imagen_quitar(){
   window._pv_imagen_staged=null;
@@ -4775,7 +4789,7 @@ async function prod_guardar(){
     um:prod_unidad_valor('pn-unidad'),
     ventaPorPeso:!!(document.getElementById('pn-peso')&&document.getElementById('pn-peso').checked),
     vencimiento:venc||null,
-    imagenes:window._pn_imagen_portada?[window._pn_imagen_portada]:[],
+    imagenes:window._pn_imagenes||[],
     ubicaciones:ubic_form_leer('pn'),
   });
   if(r.id||r.nombre){
@@ -5147,7 +5161,7 @@ async function modal_prod_edit(id){
   window._pe_provcosto=provCosto;
   window._pe_sku_base=p.sku;
   window._pvSkuTocado=false;
-  window._pe_imagen_actual=(p.imagenes&&p.imagenes[0])||null;
+  window._pe_imagenes=(p.imagenes||[]).slice();
   window._pv_imagen_staged=null;
   openModal('<h3 class="modal-title">Editar: '+p.nombre+' <span style="color:var(--text2);font-weight:400;font-size:13px">#'+(p.numero||0)+'</span></h3>'
     +(stock_multi_sucursal()?'<div style="font-size:12px;color:var(--text2);margin:-6px 0 12px 0">Stock por sucursal: '+stock_desglose_txt(p.stockSucursales)+' · <b>Total '+fmtCantidad(p.stock||0)+'</b></div>':'')
@@ -5629,20 +5643,14 @@ function pve_suc_cambiar(){
   inp.value=sucId?stock_variante_en(window._pve_variante_actual||{}, sucId):'';
 }
 function pve_imagen_actual_html(){
-  var img=window._pve_imagen_actual;
-  return '<div style="display:flex;align-items:center;gap:12px">'
-    +(img?'<img src="'+img+'" style="width:56px;height:56px;border-radius:10px;object-fit:cover;border:1px solid var(--border)"/>'
-      :'<div style="width:56px;height:56px;border-radius:10px;background:var(--surface2);display:flex;align-items:center;justify-content:center;font-size:11px;color:var(--text3);text-align:center">Usa portada</div>')
-    +'<div><div style="font-weight:600;margin-bottom:4px;font-size:13px">Imagen de esta variante</div>'
-    +'<button type="button" class="btn btn-ghost btn-sm" onclick="pve_imagen_subir()">'+(img?'Cambiar':'Subir imagen')+'</button>'
-    +(img?' <button type="button" class="btn btn-ghost btn-sm" onclick="pve_imagen_quitar()">Quitar (usar portada)</button>':'')
-    +'</div></div>';
+  return img_resumen_html(window._pve_imagen_actual?[window._pve_imagen_actual]:[], 'pve_imagen_subir()', 'Imagen de esta variante (sin imagen = usa la principal del producto)', 1);
 }
 function pve_imagen_subir(){
-  pickImagen(function(dataUri){
-    window._pve_imagen_actual=dataUri;
-    document.getElementById('pve-imagen-wrap').innerHTML=pve_imagen_actual_html();
-  });
+  galeria_abrir({ titulo:'Imagen de la variante', max:1, imagenes:window._pve_imagen_actual?[window._pve_imagen_actual]:[], alConfirmar:function(urls){
+    window._pve_imagen_actual=urls[0]||null;
+    var w=document.getElementById('pve-imagen-wrap'); if(w) w.innerHTML=pve_imagen_actual_html();
+    showToast(urls[0]?'Imagen subida ✅ — tocá "Guardar" para aplicarla a la variante':'Imagen quitada — tocá "Guardar" para aplicarlo','ok',5000);
+  }});
 }
 function pve_imagen_quitar(){
   window._pve_imagen_actual=null;
@@ -5738,7 +5746,7 @@ async function prod_update(id){
     um:prod_unidad_valor('pe-unidad'),
     ventaPorPeso:!!(document.getElementById('pe-peso')&&document.getElementById('pe-peso').checked),
     vencimiento:venc||null,
-    imagenes:window._pe_imagen_actual?[window._pe_imagen_actual]:[],
+    imagenes:window._pe_imagenes||[],
     ubicaciones:ubic_form_leer('pe'),
   });
   if(r.id||r.nombre){showToast('Actualizado ✅','ok');clearCache('productos');closeModal();MODULES.inventario();}
@@ -5747,25 +5755,24 @@ async function prod_update(id){
 // ── Imagen de portada (Editar producto) — se manda al backend recién cuando se hace click en
 // "Guardar" (prod_update), igual que el resto de los campos del modal. ──
 function pe_imagen_portada_html(){
-  var img=window._pe_imagen_actual;
-  return '<div style="display:flex;align-items:center;gap:12px">'
-    +(img?'<img src="'+img+'" style="width:64px;height:64px;border-radius:10px;object-fit:cover;border:1px solid var(--border)"/>'
-      :'<div style="width:64px;height:64px;border-radius:10px;background:var(--surface2);display:flex;align-items:center;justify-content:center;font-size:22px;color:var(--text3)">📷</div>')
-    +'<div><div style="font-weight:600;margin-bottom:4px;font-size:13px">Imagen de portada</div>'
-    +'<button type="button" class="btn btn-ghost btn-sm" onclick="pe_imagen_subir()">'+(img?'Cambiar':'Subir imagen')+'</button>'
-    +(img?' <button type="button" class="btn btn-ghost btn-sm" onclick="pe_imagen_quitar()">Quitar</button>':'')
-    +'</div></div>';
+  return img_resumen_html(window._pe_imagenes, 'pe_imagenes_editar()', 'Imágenes del producto');
 }
-function pe_imagen_subir(){
-  pickImagen(function(dataUri){
-    window._pe_imagen_actual=dataUri;
-    document.getElementById('pe-imagen-wrap').innerHTML=pe_imagen_portada_html();
-  });
+// En "Editar producto" las imágenes se guardan AL CONFIRMAR la galería (no hace falta tocar
+// "Guardar" del producto) — así el usuario ve en el momento si quedó bien o falló.
+function pe_imagenes_editar(){
+  var p=window._pe_producto_actual||{};
+  galeria_abrir({ titulo:'Imágenes de '+(p.nombre||'producto'), max:IMG_MAX_PRODUCTO, imagenes:window._pe_imagenes, alConfirmar:async function(urls){
+    var r; try { r=await apiPut('/api/v1/productos/'+p.id,{ imagenes:urls }); } catch(e){ if(e.message!=='tenant_bloqueado') showToast('No se pudieron guardar las imágenes: sin conexión con el servidor.','danger',7000); return false; }
+    if(!r || !(r.id||r.nombre)){ showToast('No se pudieron guardar las imágenes: '+((r&&r.message)||'error desconocido'),'danger',7000); return false; }
+    window._pe_imagenes=(r.imagenes||urls).slice();
+    if(window._pe_producto_actual) window._pe_producto_actual.imagenes=window._pe_imagenes.slice();
+    var w=document.getElementById('pe-imagen-wrap'); if(w) w.innerHTML=pe_imagen_portada_html();
+    clearCache('productos');
+    showToast(urls.length?(urls.length===1?'Imagen guardada ✅':urls.length+' imágenes guardadas ✅'):'Imágenes quitadas ✅','ok');
+    return true;
+  }});
 }
-function pe_imagen_quitar(){
-  window._pe_imagen_actual=null;
-  document.getElementById('pe-imagen-wrap').innerHTML=pe_imagen_portada_html();
-}
+
 // EAN-13 determinístico: 12 dígitos (prefijo interno "20" + 10 dígitos random) + checksum.
 // Prefijo 20-29 es el rango reservado para uso interno/local (no colisiona con productos
 // comerciales reales), consistente con el prefijo que usa el parser de balanza (ver Configuración).
@@ -14547,6 +14554,13 @@ function cfg_tab_render(content, tab){
 // reescribe retroactivamente toda la historia vieja). Cada bump agrega una entrada arriba de
 // todo (más nueva primero) — además de loggear el detalle técnico en la memoria de siempre.
 var VERSIONES_CHANGELOG = [
+  { v:'2.113.0', fecha:'11/12/2026', cambios:[
+    'Arreglado: al subir la foto de un producto, "Usar esta imagen" cerraba todo y la foto no se guardaba (sin ningún aviso).',
+    'Hasta 5 imágenes por producto: elegilas todas juntas, ordenalas arrastrando y marcá con ☆ cuál es la principal. Se ve la principal grande a la izquierda y las otras 4 a la derecha.',
+    'Recorte manual: arrastrá el recuadro y sus esquinas (Libre, 1:1, 4:3, 3:4, 16:9) o usá la imagen completa.',
+    'Formatos JPG, JPEG, PNG o WEBP, hasta 8 MB cada una. Avisos en verde cuando se guardó bien y en rojo si el formato no sirve, pesa de más o falla la subida.',
+    'Las fotos se comprimen solas y se guardan aparte: Inventario y Caja cargan mucho más rápido aunque tengas muchas fotos.',
+  ]},
   { v:'2.112.1', fecha:'04/12/2026', cambios:[
     'Gastos, ingresos, cobros de cuenta corriente, pagos a proveedores y compras ya no vienen con "Caja" elegida: hay que elegir de dónde sale o entra la plata (Caja, Fondo o Transferencia Dueño). Así el cierre de caja no se descuadra por movimientos que no pasaron por el cajón.',
   ]},
@@ -15726,122 +15740,345 @@ async function cfg_puntos_guardar(){
 }
 // Click en el avatar del topbar → Configuración, directo en la tab "Mi perfil".
 function topbar_ir_a_perfil(){ showModule('config','perfil'); }
-// Helper genérico: abre el selector de archivos, valida jpg/png ≤2MB, y devuelve un data URI.
-function pickImagen(callback){
+/* ══ V2.113.0 — Imágenes: galería de producto + editor de recorte ══════════════════════
+   Antes: el recorte abría con openModal(), que PISABA el modal del producto (hay un solo
+   #modal) → al tocar "Usar esta imagen" se cerraba todo, el callback no encontraba el form y
+   no se guardaba nada, sin ningún mensaje (bug reportado por Veterini).
+   Ahora galería y recorte son CAPAS propias (.img-capa) encima del modal, que no lo tocan.
+   - Formatos: JPG, JPEG, PNG, WEBP · hasta 8 MB cada una · hasta 5 por producto.
+   - Se comprimen en el navegador (JPEG, lado mayor ≤1600px) y se suben a /api/v1/imagenes;
+     el producto guarda solo URLs /media/<id> (las mismas que levanta BIMS ECOMM).
+   - La primera es la principal (★). Se ordenan arrastrando o con las flechas.
+   - Cada error (formato, peso, cantidad, archivo dañado, falla de subida) avisa en rojo;
+     la subida OK avisa en verde. */
+var IMG_FORMATOS=['image/jpeg','image/png','image/webp'];
+var IMG_EXT_OK=/\.(jpe?g|png|webp)$/i;
+var IMG_MAX_MB=8;
+var IMG_MAX_PRODUCTO=5;
+var IMG_LADO_MAX=1600;
+function img_leyenda(max){ return 'JPG, JPEG, PNG o WEBP · hasta '+IMG_MAX_MB+' MB cada una'+(max>1?' · máximo '+max+' imágenes':' · 1 imagen'); }
+function esImagen(s){ return !!s && (/^data:image\//.test(s) || /^\/media\//.test(s) || /^https?:\/\//.test(s)); }
+
+// ── Capas (encima de #modal, debajo de los toasts) ──
+function img_capa_abrir(id, html, ancho){
+  img_capa_cerrar(id);
+  var d=document.createElement('div');
+  d.className='img-capa'; d.id=id;
+  d.innerHTML='<div class="img-capa-box" style="max-width:'+(ancho||'760px')+'">'+html+'</div>';
+  document.body.appendChild(d);
+  return d;
+}
+function img_capa_cerrar(id){ var d=document.getElementById(id); if(d) d.remove(); }
+function img_capa_top(){ var cs=document.querySelectorAll('.img-capa'); return cs.length?cs[cs.length-1]:null; }
+
+// ── Validar y leer archivos elegidos ──
+function img_validar_archivo(f){
+  var nombre=f.name||'imagen';
+  if(/\.(heic|heif)$/i.test(nombre) || /heic|heif/i.test(f.type||'')) return '"'+nombre+'": formato HEIC (foto de iPhone) no soportado. Exportala como JPG y volvé a subirla.';
+  if(!(IMG_FORMATOS.indexOf(f.type)>=0 || (!f.type && IMG_EXT_OK.test(nombre)))) return '"'+nombre+'": formato no permitido. Usá JPG, JPEG, PNG o WEBP.';
+  if(f.size>IMG_MAX_MB*1024*1024) return '"'+nombre+'" pesa '+(f.size/1024/1024).toFixed(1).replace('.',',')+' MB — el máximo es '+IMG_MAX_MB+' MB por imagen.';
+  if(!f.size) return '"'+nombre+'" está vacía.';
+  return null;
+}
+function img_cargar(src){
+  return new Promise(function(resolve, reject){
+    var im=new Image();
+    im.onload=function(){ resolve(im); };
+    im.onerror=function(){ reject(new Error('No se pudo leer la imagen')); };
+    im.src=src;
+  });
+}
+function img_leer_archivo(f){
+  return new Promise(function(resolve, reject){
+    var r=new FileReader();
+    r.onload=function(){ img_cargar(r.result).then(resolve, function(){ reject(new Error('"'+(f.name||'imagen')+'" no se pudo abrir (¿archivo dañado?).')); }); };
+    r.onerror=function(){ reject(new Error('"'+(f.name||'imagen')+'" no se pudo leer.')); };
+    r.readAsDataURL(f);
+  });
+}
+function img_elegir_archivos(multiple, cb){
   var input=document.createElement('input');
-  input.type='file'; input.accept='image/jpeg,image/png';
-  input.onchange=function(){
-    var file=input.files[0];
-    if(!file) return;
-    if(!['image/jpeg','image/png'].includes(file.type)){ showToast('Solo se aceptan imágenes JPG o PNG','danger'); return; }
-    if(file.size>2*1024*1024){ showToast('La imagen no puede pesar más de 2MB','danger'); return; }
-    var reader=new FileReader();
-    reader.onload=function(){
-      var img=new Image();
-      img.onload=function(){ imagen_modal_recorte(img, callback); };
-      img.src=reader.result;
-    };
-    reader.readAsDataURL(file);
-  };
+  input.type='file'; input.accept='image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp'; input.multiple=!!multiple;
+  input.onchange=function(){ cb(Array.prototype.slice.call(input.files||[])); };
   input.click();
 }
-function esImagen(s){ return !!s && /^data:image\//.test(s); }
 
-/* ── Recorte de imagen (logo/avatar) ──────────────────────────
-   Logo y avatar se muestran en contenedores 1:1 en toda la app (ícono de topbar,
-   preview de Configuración), así que "centrar bien" siempre es recortar a cuadrado.
-   Editor propio en canvas — arrastrar para mover, slider para zoom, la imagen siempre
-   cubre el marco (sin bordes vacíos) — para no depender de un CDN externo (mismo
-   problema que tuvo la generación de QR: no vale la pena el riesgo para algo así de chico). */
-var _recorte = null;
-function imagen_modal_recorte(img, callback){
-  var FRAME = 280;
-  var coverScale = Math.max(FRAME/img.width, FRAME/img.height);
-  _recorte = {
-    img: img, frame: FRAME, minScale: coverScale, scale: coverScale,
-    x: (FRAME - img.width*coverScale)/2, y: (FRAME - img.height*coverScale)/2,
-    callback: callback, dragging: false, lastX: 0, lastY: 0,
-  };
-  openModal('<h3 class="modal-title">Ajustá el recuadro</h3>'
-    +'<div style="font-size:12px;color:var(--text2);margin-bottom:12px">Se recorta cuadrado — recomendado subir una imagen de al menos 512×512px. Arrastrá para centrar la parte que querés mostrar.</div>'
-    +'<div style="display:flex;justify-content:center;margin-bottom:12px">'
-    +'<canvas id="recorte-canvas" width="'+FRAME+'" height="'+FRAME+'" style="border-radius:12px;border:1px solid var(--border);cursor:grab;touch-action:none;max-width:100%"></canvas>'
-    +'</div>'
-    +'<div style="display:flex;align-items:center;gap:10px;margin-bottom:16px"><span style="font-size:16px">🔍</span><input id="recorte-zoom" type="range" style="flex:1" min="0" max="100" value="0" oninput="recorte_zoom(this.value)"/></div>'
-    +'<div class="modal-footer"><button class="btn btn-primary" onclick="recorte_confirmar()">Usar esta imagen</button><button class="btn btn-ghost" onclick="recorte_cancelar()">Cancelar</button></div>');
+// ── Exportar (recorte + reducción + JPEG) ──
+function img_exportar(im, rec, opts){
+  opts=opts||{};
+  var sx=rec?rec.x:0, sy=rec?rec.y:0, sw=rec?rec.w:im.naturalWidth, sh=rec?rec.h:im.naturalHeight;
+  var lado=opts.lado||IMG_LADO_MAX;
+  var k=Math.min(1, lado/Math.max(sw,sh));
+  if(opts.cuadrado){ k=opts.cuadrado/Math.max(sw,sh); }
+  var c=document.createElement('canvas');
+  c.width=Math.max(1,Math.round(sw*k)); c.height=Math.max(1,Math.round(sh*k));
+  var ctx=c.getContext('2d');
+  if(opts.formato!=='image/png'){ ctx.fillStyle='#fff'; ctx.fillRect(0,0,c.width,c.height); } // JPEG sin transparencia → fondo blanco
+  ctx.imageSmoothingQuality='high';
+  ctx.drawImage(im, sx, sy, sw, sh, 0, 0, c.width, c.height);
+  return c.toDataURL(opts.formato||'image/jpeg', opts.calidad||0.86);
+}
+async function img_subir_datauri(dataUri){
+  var res, j=null;
+  try {
+    res=await fetch('/api/v1/imagenes',{ method:'POST', headers:{'Content-Type':'application/json','Authorization':'Bearer '+getToken()}, body: JSON.stringify({dataUri:dataUri}) });
+  } catch(e){ throw new Error('Sin conexión con el servidor. Revisá internet y probá de nuevo.'); }
+  if(await chequearBloqueoTenant(res)) throw new Error('tenant_bloqueado');
+  try { j=await res.json(); } catch(e){}
+  if(res.status===413) throw new Error((j&&j.message)||'La imagen es demasiado pesada.');
+  if(!res.ok || !j || !j.url) throw new Error((j&&j.message)||('No se pudo subir la imagen (error '+res.status+').'));
+  return j.url;
+}
 
-  var canvas = document.getElementById('recorte-canvas');
-  recorte_dibujar();
-  _recorte.onDown = function(e){
-    _recorte.dragging=true;
-    var p=recorte_pos(canvas,e); _recorte.lastX=p.x; _recorte.lastY=p.y;
-    canvas.style.cursor='grabbing';
-    if(e.touches) e.preventDefault();
-  };
-  _recorte.onMove = function(e){
-    if(!_recorte || !_recorte.dragging) return;
-    if(e.touches) e.preventDefault();
-    var p=recorte_pos(canvas,e);
-    _recorte.x += (p.x-_recorte.lastX); _recorte.y += (p.y-_recorte.lastY);
-    _recorte.lastX=p.x; _recorte.lastY=p.y;
-    recorte_clamp(); recorte_dibujar();
-  };
-  _recorte.onUp = function(){ if(_recorte) _recorte.dragging=false; if(canvas) canvas.style.cursor='grab'; };
-  canvas.addEventListener('mousedown', _recorte.onDown);
-  canvas.addEventListener('touchstart', _recorte.onDown, {passive:false});
-  window.addEventListener('mousemove', _recorte.onMove);
-  window.addEventListener('touchmove', _recorte.onMove, {passive:false});
-  window.addEventListener('mouseup', _recorte.onUp);
-  window.addEventListener('touchend', _recorte.onUp);
+/* ── Editor de recorte (manual: arrastrás el recuadro y sus bordes) ──
+   opts: { aspecto: null|número (fijo), titulo, sinCompleta:bool } → cb(rect natural | null=imagen completa) */
+var _rc=null;
+function img_recorte_abrir(im, opts, cb){
+  opts=opts||{};
+  var maxW=Math.min(680, window.innerWidth-80), maxH=Math.min(460, window.innerHeight-260);
+  var k=Math.min(maxW/im.naturalWidth, maxH/im.naturalHeight, 1);
+  var W=Math.round(im.naturalWidth*k), H=Math.round(im.naturalHeight*k);
+  _rc={ im:im, k:k, W:W, H:H, aspecto:opts.aspecto||null, fijo:!!opts.aspecto, cb:cb, r:null, drag:null };
+  var aspectos=[['libre','Libre'],['1','Cuadrado 1:1'],['1.3333','4:3'],['0.75','3:4'],['1.7778','16:9']];
+  var html='<h3 class="modal-title" style="margin-bottom:4px">'+(opts.titulo||'Recortar imagen')+'</h3>'
+    +'<div style="font-size:12px;color:var(--text2);margin-bottom:10px">Arrastrá el recuadro para moverlo y sus bordes o esquinas para achicarlo/agrandarlo. Lo que queda afuera se descarta.</div>'
+    +(_rc.fijo?'':'<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">'+aspectos.map(function(a){ return '<button type="button" class="btn btn-ghost btn-sm rc-asp" data-asp="'+a[0]+'" onclick="img_recorte_aspecto(\''+a[0]+'\')">'+a[1]+'</button>'; }).join('')+'</div>')
+    +'<div style="display:flex;justify-content:center;padding:10px"><div id="rc-zona" class="rc-zona" style="width:'+W+'px;height:'+H+'px">'
+    // la imagen y la sombra van en un contenedor que recorta; el recuadro con los tiradores va
+    // afuera de ese recorte, así las esquinas se pueden agarrar aunque estén en el borde.
+    +'<div class="rc-clip"><img src="'+im.src+'" style="width:'+W+'px;height:'+H+'px;display:block;user-select:none;pointer-events:none" draggable="false"/><div id="rc-sombra" class="rc-sombra"></div></div>'
+    +'<div id="rc-caja" class="rc-caja">'+['nw','n','ne','e','se','s','sw','w'].map(function(d){ return '<span class="rc-h rc-'+d+'" data-dir="'+d+'"></span>'; }).join('')+'</div>'
+    +'</div></div>'
+    +'<div id="rc-medida" style="text-align:center;font-size:11px;color:var(--text3);margin-top:6px"></div>'
+    +'<div class="modal-footer" style="flex-wrap:wrap">'
+    +'<button type="button" class="btn btn-primary" onclick="img_recorte_aplicar()">Aplicar recorte</button>'
+    +(opts.sinCompleta?'':'<button type="button" class="btn btn-ghost" onclick="img_recorte_completa()">Usar imagen completa</button>')
+    +'<button type="button" class="btn btn-ghost" onclick="img_recorte_cancelar()">Cancelar</button></div>';
+  img_capa_abrir('capa-recorte', html, (W+60>520?W+60:520)+'px');
+  img_recorte_aspecto(_rc.fijo?String(_rc.aspecto):'libre', true);
+  var zona=document.getElementById('rc-zona');
+  zona.addEventListener('pointerdown', img_rc_down);
+  window.addEventListener('pointermove', img_rc_move);
+  window.addEventListener('pointerup', img_rc_up);
 }
-function recorte_pos(canvas, e){
-  var p = e.touches ? e.touches[0] : e;
-  var r = canvas.getBoundingClientRect();
-  // el canvas puede estar escalado por max-width:100% en pantallas chicas — convertir a coordenadas reales
-  var kx = canvas.width/r.width, ky = canvas.height/r.height;
-  return { x: (p.clientX - r.left)*kx, y: (p.clientY - r.top)*ky };
+function img_recorte_aspecto(v, inicial){
+  var s=_rc; if(!s) return;
+  s.aspecto = v==='libre' ? null : Number(v);
+  document.querySelectorAll('.rc-asp').forEach(function(b){ b.classList.toggle('btn-primary', b.getAttribute('data-asp')===v); b.classList.toggle('btn-ghost', b.getAttribute('data-asp')!==v); });
+  // Recuadro inicial: lo más grande posible con ese aspecto, centrado (libre = toda la imagen con margen chico).
+  var w=s.W, h=s.H;
+  if(s.aspecto){ if(w/h>s.aspecto) w=h*s.aspecto; else h=w/s.aspecto; }
+  else { w=s.W*0.92; h=s.H*0.92; }
+  s.r={ x:(s.W-w)/2, y:(s.H-h)/2, w:w, h:h };
+  img_rc_pintar();
 }
-function recorte_clamp(){
-  var s=_recorte, F=s.frame, iw=s.img.width*s.scale, ih=s.img.height*s.scale;
-  s.x = Math.min(0, Math.max(F-iw, s.x));
-  s.y = Math.min(0, Math.max(F-ih, s.y));
+function img_rc_pintar(){
+  var s=_rc; if(!s) return;
+  var c=document.getElementById('rc-caja'); if(!c) return;
+  [c, document.getElementById('rc-sombra')].forEach(function(el){ if(!el) return; el.style.left=s.r.x+'px'; el.style.top=s.r.y+'px'; el.style.width=s.r.w+'px'; el.style.height=s.r.h+'px'; });
+  c.querySelectorAll('.rc-n,.rc-s,.rc-e,.rc-w').forEach(function(h){ h.style.display=s.aspecto?'none':''; });
+  var m=document.getElementById('rc-medida');
+  if(m) m.textContent=Math.round(s.r.w/s.k)+' × '+Math.round(s.r.h/s.k)+' px';
 }
-function recorte_dibujar(){
-  var s=_recorte; if(!s) return;
-  var canvas=document.getElementById('recorte-canvas'); if(!canvas) return;
-  var ctx=canvas.getContext('2d');
-  ctx.clearRect(0,0,s.frame,s.frame);
-  ctx.drawImage(s.img, s.x, s.y, s.img.width*s.scale, s.img.height*s.scale);
+function img_rc_down(e){
+  var s=_rc; if(!s) return;
+  var dir=e.target.getAttribute&&e.target.getAttribute('data-dir');
+  var enCaja=!!(e.target.closest&&e.target.closest('#rc-caja'));
+  if(!dir && !enCaja) return;
+  e.preventDefault();
+  s.drag={ dir:dir||'move', x0:e.clientX, y0:e.clientY, r0:Object.assign({}, s.r) };
 }
-function recorte_zoom(val){
-  var s=_recorte; if(!s) return;
-  var F=s.frame, cx=F/2, cy=F/2;
-  var relX=(cx-s.x)/s.scale, relY=(cy-s.y)/s.scale; // punto de la imagen bajo el centro del marco, para que no "salte" al mover el slider
-  var maxScale = s.minScale*3;
-  s.scale = s.minScale + (maxScale-s.minScale)*(val/100);
-  s.x = cx - relX*s.scale; s.y = cy - relY*s.scale;
-  recorte_clamp(); recorte_dibujar();
+function img_rc_move(e){
+  var s=_rc; if(!s||!s.drag) return;
+  e.preventDefault();
+  var d=s.drag, dx=e.clientX-d.x0, dy=e.clientY-d.y0, r=Object.assign({}, d.r0), MIN=30;
+  if(d.dir==='move'){
+    r.x=Math.max(0, Math.min(s.W-r.w, r.x+dx)); r.y=Math.max(0, Math.min(s.H-r.h, r.y+dy));
+  } else {
+    var x1=r.x, y1=r.y, x2=r.x+r.w, y2=r.y+r.h;
+    if(d.dir.indexOf('w')>=0) x1=Math.max(0, Math.min(x2-MIN, x1+dx));
+    if(d.dir.indexOf('e')>=0) x2=Math.min(s.W, Math.max(x1+MIN, x2+dx));
+    if(d.dir.indexOf('n')>=0) y1=Math.max(0, Math.min(y2-MIN, y1+dy));
+    if(d.dir.indexOf('s')>=0) y2=Math.min(s.H, Math.max(y1+MIN, y2+dy));
+    var w=x2-x1, h=y2-y1;
+    if(s.aspecto){
+      // Esquina: manda el ancho, el alto lo sigue; si no entra, se limita y se recalcula el ancho.
+      h=w/s.aspecto;
+      var maxH = d.dir.indexOf('n')>=0 ? y2 : s.H-y1;
+      if(h>maxH){ h=maxH; w=h*s.aspecto; }
+      if(d.dir.indexOf('w')>=0) x1=x2-w;
+      if(d.dir.indexOf('n')>=0) y1=y2-h;
+    }
+    r={ x:x1, y:y1, w:w, h:h };
+  }
+  s.r=r; img_rc_pintar();
 }
-function recorte_destruir(){
-  if(!_recorte) return;
-  window.removeEventListener('mousemove', _recorte.onMove);
-  window.removeEventListener('touchmove', _recorte.onMove);
-  window.removeEventListener('mouseup', _recorte.onUp);
-  window.removeEventListener('touchend', _recorte.onUp);
-  _recorte=null;
+function img_rc_up(){ if(_rc) _rc.drag=null; }
+function img_recorte_cerrar(){
+  window.removeEventListener('pointermove', img_rc_move);
+  window.removeEventListener('pointerup', img_rc_up);
+  img_capa_cerrar('capa-recorte');
 }
-function recorte_cancelar(){ recorte_destruir(); closeModal(); }
-function recorte_confirmar(){
-  var s=_recorte; if(!s) return;
-  var EXPORT=512;
-  var out=document.createElement('canvas'); out.width=EXPORT; out.height=EXPORT;
-  var k=EXPORT/s.frame;
-  out.getContext('2d').drawImage(s.img, s.x*k, s.y*k, s.img.width*s.scale*k, s.img.height*s.scale*k);
-  var dataUri=out.toDataURL('image/png');
-  var cb=s.callback;
-  recorte_destruir();
-  closeModal();
-  cb(dataUri);
+function img_recorte_aplicar(){
+  var s=_rc; if(!s) return;
+  var rec={ x:Math.round(s.r.x/s.k), y:Math.round(s.r.y/s.k), w:Math.round(s.r.w/s.k), h:Math.round(s.r.h/s.k) };
+  rec.w=Math.min(rec.w, s.im.naturalWidth-rec.x); rec.h=Math.min(rec.h, s.im.naturalHeight-rec.y);
+  var cb=s.cb; _rc=null; img_recorte_cerrar(); cb(rec);
+}
+function img_recorte_completa(){ var cb=_rc&&_rc.cb; _rc=null; img_recorte_cerrar(); if(cb) cb(null); }
+function img_recorte_cancelar(){ _rc=null; img_recorte_cerrar(); }
+
+/* ── Logo de empresa / foto de perfil: 1 imagen, recorte cuadrado, PNG 512 (igual que antes) ── */
+function pickImagen(callback){
+  img_elegir_archivos(false, async function(files){
+    var f=files[0]; if(!f) return;
+    var err=img_validar_archivo(f); if(err){ showToast(err,'danger',6000); return; }
+    var im; try { im=await img_leer_archivo(f); } catch(e){ showToast(e.message,'danger',6000); return; }
+    img_recorte_abrir(im, { aspecto:1, titulo:'Ajustá el recuadro', sinCompleta:true }, function(rec){
+      callback(img_exportar(im, rec, { cuadrado:512, formato:'image/png' }));
+    });
+  });
+}
+
+/* ── Galería de producto / variante ──
+   galeria_abrir({ titulo, max, imagenes:[urls], alConfirmar: async function(urls){...} })
+   Cada ítem: { url } (ya subida) o { im, rec, nombre } (nueva o recortada, se sube al confirmar). */
+var _gal=null;
+function galeria_abrir(opts){
+  _gal={ titulo:opts.titulo||'Imágenes', max:opts.max||IMG_MAX_PRODUCTO, items:(opts.imagenes||[]).filter(Boolean).map(function(u){ return { url:u }; }), alConfirmar:opts.alConfirmar, subiendo:false, arrastre:null };
+  galeria_render();
+}
+function galeria_src(it){ return it.prev || it.url; }
+function galeria_render(){
+  var g=_gal; if(!g) return;
+  var n=g.items.length;
+  var tiles='';
+  var slots = g.max>1 ? 5 : 1;
+  for(var i=0;i<slots;i++){
+    var it=g.items[i];
+    var cls='gal-tile'+(i===0?' gal-principal':'');
+    if(it){
+      tiles+='<div class="'+cls+'" draggable="true" data-i="'+i+'" ondragstart="galeria_drag_ini('+i+',event)" ondragover="event.preventDefault()" ondrop="galeria_drop('+i+',event)">'
+        +'<img src="'+galeria_src(it)+'" draggable="false"/>'
+        +(i===0?'<span class="gal-badge">★ Principal</span>':'')
+        +'<div class="gal-acciones">'
+        +(i>0?'<button type="button" title="Hacer principal" onclick="galeria_principal('+i+')">☆</button>':'')
+        +(i>0?'<button type="button" title="Mover a la izquierda" onclick="galeria_mover('+i+',-1)">◀</button>':'')
+        +(i<n-1?'<button type="button" title="Mover a la derecha" onclick="galeria_mover('+i+',1)">▶</button>':'')
+        +'<button type="button" title="Recortar" onclick="galeria_recortar('+i+')">✂</button>'
+        +'<button type="button" title="Quitar" onclick="galeria_quitar('+i+')">🗑</button>'
+        +'</div></div>';
+    } else if(i===n && n<g.max){
+      tiles+='<div class="'+cls+' gal-vacia" onclick="galeria_agregar()" title="Agregar imágenes"><span style="font-size:26px">＋</span><span>Agregar</span></div>';
+    } else {
+      tiles+='<div class="'+cls+' gal-vacia gal-libre"></div>';
+    }
+  }
+  var html='<h3 class="modal-title" style="margin-bottom:4px">'+g.titulo+'</h3>'
+    +'<div style="font-size:12px;color:var(--text2);margin-bottom:12px">'+img_leyenda(g.max)+'.'+(g.max>1?' Podés elegir varias juntas. La de la izquierda (★) es la <strong>principal</strong>: tocá ☆ en otra para cambiarla, o arrastralas para ordenarlas.':'')+'</div>'
+    +'<div class="gal-grid'+(g.max>1?'':' gal-una')+'" ondragover="event.preventDefault()" ondrop="galeria_drop_archivos(event)">'+tiles+'</div>'
+    +'<div style="font-size:12px;color:var(--text3);margin-top:8px">'+n+' de '+g.max+' imagen'+(g.max>1?'es':'')+(g.max>1?' · también podés arrastrar archivos desde tu carpeta a este cuadro':'')+'</div>'
+    +'<div class="modal-footer" style="flex-wrap:wrap">'
+    +'<button type="button" class="btn btn-primary" id="gal-confirmar" onclick="galeria_confirmar()">'+(galeria_hay_pendientes()?'Confirmar y subir':'Confirmar')+'</button>'
+    +(n<g.max?'<button type="button" class="btn btn-ghost" onclick="galeria_agregar()">📁 Elegir imágenes</button>':'')
+    +'<button type="button" class="btn btn-ghost" onclick="galeria_cancelar()">Cancelar</button></div>';
+  var capa=document.getElementById('capa-galeria');
+  if(capa) capa.querySelector('.img-capa-box').innerHTML=html;
+  else img_capa_abrir('capa-galeria', html, '720px');
+}
+function galeria_hay_pendientes(){ return !!(_gal && _gal.items.some(function(it){ return it.im; })); }
+function galeria_agregar(){
+  var g=_gal; if(!g) return;
+  img_elegir_archivos(g.max>1, function(files){ galeria_sumar_archivos(files); });
+}
+function galeria_drop_archivos(e){
+  if(!e.dataTransfer || !e.dataTransfer.files || !e.dataTransfer.files.length) return;
+  e.preventDefault();
+  galeria_sumar_archivos(Array.prototype.slice.call(e.dataTransfer.files));
+}
+async function galeria_sumar_archivos(files){
+  var g=_gal; if(!g||!files.length) return;
+  var lugar=g.max-g.items.length, agregadas=0;
+  if(g.max===1){ g.items=[]; lugar=1; } // en variantes elegir otra reemplaza la que había
+  for(var i=0;i<files.length;i++){
+    var f=files[i];
+    if(agregadas>=lugar){ showToast('Máximo '+g.max+' imágenes por producto — '+(files.length-i)+' no se agregaron.','danger',6000); break; }
+    var err=img_validar_archivo(f); if(err){ showToast(err,'danger',6000); continue; }
+    try {
+      var im=await img_leer_archivo(f);
+      g.items.push({ im:im, rec:null, nombre:f.name, prev:im.src });
+      agregadas++;
+    } catch(e){ showToast(e.message,'danger',6000); }
+  }
+  if(_gal===g) galeria_render();
+}
+function galeria_principal(i){ var g=_gal; var it=g.items.splice(i,1)[0]; g.items.unshift(it); galeria_render(); }
+function galeria_mover(i, d){ var g=_gal, j=i+d; if(j<0||j>=g.items.length) return; var t=g.items[i]; g.items[i]=g.items[j]; g.items[j]=t; galeria_render(); }
+function galeria_quitar(i){ _gal.items.splice(i,1); galeria_render(); }
+function galeria_drag_ini(i, e){ _gal.arrastre=i; if(e.dataTransfer){ e.dataTransfer.effectAllowed='move'; try{ e.dataTransfer.setData('text/plain', String(i)); }catch(x){} } }
+function galeria_drop(i, e){
+  var g=_gal;
+  if(e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) return; // lo maneja galeria_drop_archivos
+  e.preventDefault(); e.stopPropagation();
+  var de=g.arrastre; g.arrastre=null;
+  if(de==null || de===i) return;
+  var it=g.items.splice(de,1)[0]; g.items.splice(i,0,it); galeria_render();
+}
+async function galeria_recortar(i){
+  var g=_gal, it=g.items[i]; if(!it) return;
+  var im=it.im;
+  if(!im){ try { im=await img_cargar(it.url); } catch(e){ showToast('No se pudo abrir la imagen para recortarla.','danger'); return; } }
+  img_recorte_abrir(im, { titulo:'Recortar imagen'+(i===0?' principal':'') }, function(rec){
+    if(!_gal) return;
+    it.im=im; it.rec=rec;
+    it.prev=rec ? img_exportar(im, rec, { lado:600 }) : im.src;
+    galeria_render();
+  });
+}
+function galeria_cancelar(){ _gal=null; img_capa_cerrar('capa-galeria'); }
+async function galeria_confirmar(){
+  var g=_gal; if(!g||g.subiendo) return;
+  var btn=document.getElementById('gal-confirmar');
+  var pend=g.items.filter(function(it){ return it.im; }).length, hechas=0;
+  g.subiendo=true;
+  try {
+    for(var i=0;i<g.items.length;i++){
+      var it=g.items[i];
+      if(!it.im) continue;
+      if(btn){ btn.disabled=true; btn.textContent='Subiendo '+(hechas+1)+' de '+pend+'…'; }
+      try {
+        it.url=await img_subir_datauri(img_exportar(it.im, it.rec));
+      } catch(e){
+        if(e.message==='tenant_bloqueado') return;
+        showToast('No se pudo subir '+(it.nombre?'"'+it.nombre+'"':'la imagen '+(i+1))+': '+e.message,'danger',7000);
+        return; // queda abierta para reintentar; lo que ya subió no se vuelve a subir
+      }
+      it.im=null; it.rec=null; it.prev=null; hechas++;
+    }
+    var urls=g.items.map(function(it){ return it.url; });
+    if(btn) btn.textContent='Guardando…';
+    var ok = g.alConfirmar ? await g.alConfirmar(urls) : true;
+    if(ok===false) return;
+    galeria_cancelar();
+  } finally {
+    if(_gal===g){ g.subiendo=false; galeria_render(); }
+  }
+}
+
+// Resumen para los forms: miniatura de la principal + "Hay en total N imágenes. Hacé clic para editarlas."
+function img_resumen_html(lista, onclickJs, etiqueta, max){
+  lista=(lista||[]).filter(Boolean);
+  var n=lista.length;
+  var mini = n
+    ? '<img src="'+lista[0]+'" style="width:64px;height:64px;border-radius:10px;object-fit:cover;border:1px solid var(--border)"/>'
+    : '<div style="width:64px;height:64px;border-radius:10px;background:var(--surface2);display:flex;align-items:center;justify-content:center;font-size:22px;color:var(--text3)">📷</div>';
+  var texto = n
+    ? (n===1 ? 'Hay 1 imagen. <u>Hacé clic para editarla</u>' : 'Hay en total '+n+' imágenes. <u>Hacé clic para editarlas</u>')
+    : '<u>Subir imágenes</u>';
+  return '<div onclick="'+onclickJs+'" style="display:flex;align-items:center;gap:12px;cursor:pointer" title="Editar imágenes">'+mini
+    +'<div><div style="font-weight:600;margin-bottom:3px;font-size:13px">'+(etiqueta||'Imágenes')+'</div>'
+    +'<div style="font-size:12px;color:var(--accent)">'+texto+'</div>'
+    +'<div style="font-size:11px;color:var(--text3);margin-top:2px">'+img_leyenda(max||IMG_MAX_PRODUCTO)+'</div></div></div>';
 }
 // Reemplaza el ícono genérico "N" del menú por el logo real de la empresa, si hay uno cargado.
 function topbar_actualizar_logo(logo, nombre){

@@ -35,6 +35,8 @@ import soporteRoutes from './routes/v1/soporte.js'
 import tallerRoutes from './routes/v1/taller.js'
 import produccionRoutes from './routes/v1/produccion.js'
 import iaRoutes from './routes/v1/ia.js'
+import imagenesRoutes, { mediaPublicaRoutes } from './routes/v1/imagenes.js'
+import { migrarLegado } from './lib/imagenes.js'
 
 async function start() {
   const isProd = process.env.NODE_ENV === 'production'
@@ -44,6 +46,7 @@ async function start() {
   }
 
   const app = Fastify({
+    bodyLimit: 12 * 1024 * 1024, // default 1 MB rebotaba fotos y PDFs (413)
     logger: isProd ? { level: 'warn' } : {
       level: 'info',
       transport: { target: 'pino-pretty', options: { colorize: true, translateTime: 'HH:MM:ss' } },
@@ -105,6 +108,8 @@ async function start() {
   await app.register(tallerRoutes, v1)
   await app.register(produccionRoutes, v1)
   await app.register(iaRoutes, v1)
+  await app.register(imagenesRoutes, v1)
+  await app.register(mediaPublicaRoutes)
 
   app.get('/health', async () => ({
     status: 'ok',
@@ -136,6 +141,7 @@ async function start() {
     const port = parseInt(process.env.PORT || '4000', 10)
     await app.listen({ port, host: '0.0.0.0' })
     console.log('BIMS ERP API corriendo en puerto ' + port)
+    setTimeout(() => { migrarLegado() }, 5000)
   } catch (err) {
     console.error('Error al arrancar:', err.message)
     process.exit(1)

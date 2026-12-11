@@ -68,8 +68,11 @@ async function main() {
   const tallerRoutes = (await import('./src/routes/v1/taller.js')).default
   const produccionRoutes = (await import('./src/routes/v1/produccion.js')).default
   const iaRoutes = (await import('./src/routes/v1/ia.js')).default
+  const { default: imagenesRoutes, mediaPublicaRoutes } = await import('./src/routes/v1/imagenes.js')
+  const { migrarLegado } = await import('./src/lib/imagenes.js')
 
-  const app = Fastify({ logger: { level: 'warn' }, trustProxy: true })
+  // bodyLimit: el default de Fastify es 1 MB — rebotaba (413) fotos y PDFs de comprobantes.
+  const app = Fastify({ logger: { level: 'warn' }, trustProxy: true, bodyLimit: 12 * 1024 * 1024 })
 
   await app.register(cors, {
     origin: (process.env.CORS_ORIGIN || 'https://erp.ciarbis.com').split(','),
@@ -144,6 +147,8 @@ async function main() {
   await app.register(tallerRoutes, v1)
   await app.register(produccionRoutes, v1)
   await app.register(iaRoutes, v1)
+  await app.register(imagenesRoutes, v1)
+  await app.register(mediaPublicaRoutes)
 
   app.get('/health', async () => ({
     status: 'ok', version: '2.0.0',
@@ -162,6 +167,8 @@ async function main() {
   const port = parseInt(process.env.PORT || '3000', 10)
   await app.listen({ port, host: '0.0.0.0' })
   console.log('BIMS ERP corriendo en puerto ' + port)
+  // Fotos viejas guardadas como data URI → archivo /media (una vez, en segundo plano).
+  setTimeout(() => { migrarLegado() }, 5000)
 }
 
 main().catch(err => { console.error('Error fatal:', err.message); process.exit(1) })
