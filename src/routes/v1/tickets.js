@@ -46,6 +46,7 @@ const ticketSchema = z.object({
     medioPagoDetalle: z.string().max(60).optional(),
     monto: z.number().positive(),
   })).length(2).optional(),
+  origen: z.string().trim().max(40).optional(),
   fecha: z.string().datetime().optional(),
   subtotal: z.number().min(0),
   impuestos: z.number().min(0).default(0),
@@ -155,6 +156,44 @@ export default async function ticketsRoutes(fastify) {
       prisma.ticket.count({ where }),
     ])
     return { data, meta: { total, page: Number(page), limit: Number(limit) } }
+  })
+
+  // ── GET /tickets/resumen ── V2.115.0 ───────────────────────
+  // "La caja siempre a la vista" de Ventas: cuánto se vendió en el período, abierto por medio de
+  // pago (las 2 piernas de un pago dividido van cada una a su medio) y por origen. Las notas de
+  // crédito ya vienen en negativo, así que restan solas.
+  fastify.get('/tickets/resumen', auth, async (req) => {
+    const { desde, hasta, sucursalId } = req.query
+    const tickets = await prisma.ticket.findMany({
+      where: {
+        tenantId: req.tenantId,
+        estado: 'EMITIDO',
+        ...(sucursalId && { sucursalId }),
+        ...(desde || hasta) && { fecha: { ...(desde && { gte: new Date(desde) }), ...(hasta && { lte: new Date(hasta) }) } },
+      },
+      select: { total: true, medioPago: true, medioPagoDetalle: true, pagosSplit: true, origen: true, facturaEmitida: true, esNotaCredito: true },
+    })
+    const porMedio = {}, porOrigen = {}
+    let total = 0, ventas = 0, facturado = 0, notasCredito = 0
+    const sumar = (mapa, clave, monto, cuenta) => {
+      const m = mapa[clave] || (mapa[clave] = { monto: 0, cantidad: 0 })
+      m.monto += monto; if (cuenta) m.cantidad++
+    }
+    for (const t of tickets) {
+      const monto = Number(t.total)
+      total += monto
+      if (t.esNotaCredito) notasCredito += monto; else ventas++
+      if (t.facturaEmitida) facturado += monto
+      if (Array.isArray(t.pagosSplit) && t.pagosSplit.length) {
+        t.pagosSplit.forEach((p, i) => sumar(porMedio, p.medioPago === 'OTRO' ? 'OTRO:' + (p.medioPagoDetalle || '') : p.medioPago, Number(p.monto) || 0, i === 0))
+      } else {
+        sumar(porMedio, t.medioPago === 'OTRO' ? 'OTRO:' + (t.medioPagoDetalle || '') : (t.medioPago || 'SIN_DATO'), monto, true)
+      }
+      sumar(porOrigen, t.origen || 'Sin origen', monto, true)
+    }
+    const r2 = (n) => Math.round(n * 100) / 100
+    const lista = (mapa) => Object.entries(mapa).map(([clave, v]) => ({ clave, monto: r2(v.monto), cantidad: v.cantidad })).sort((a, b) => b.monto - a.monto)
+    return { total: r2(total), ventas, facturado: r2(facturado), notasCredito: r2(notasCredito), porMedio: lista(porMedio), porOrigen: lista(porOrigen) }
   })
 
   // ── GET /tickets/:id ──────────────────────────────────────

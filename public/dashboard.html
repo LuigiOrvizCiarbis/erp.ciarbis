@@ -976,11 +976,11 @@ body.ia-on #soporte-chat-panel{bottom:144px}
       <div class="sidebar-version">
         <div class="sidebar-version-full">
           <div style="opacity:.75">Powered by BIMS ERP</div>
-          <div>V2.114.0</div>
+          <div>V2.115.0</div>
         </div>
         <div class="sidebar-version-mini">
           <div>CIARBIS©</div>
-          <div>V2.114.0</div>
+          <div>V2.115.0</div>
         </div>
       </div>
     </div>
@@ -1202,6 +1202,7 @@ function moneda_vista_caja_toggle(){
   localStorage.setItem('nexo-moneda-caja', nueva);
   moneda_vista_ui_refrescar();
   if(currentModule==='pos' && typeof MODULES.pos==='function') MODULES.pos();
+  else if(pos_es_directa()) venta_directa_abrir();
 }
 // Mismo patrón que el switch de tema (localStorage + re-render), no hay estado de servidor
 // involucrado — cambiar de vista solo repinta lo que ya está en pantalla, MODULES[currentModule]
@@ -1498,9 +1499,13 @@ var SOPORTE_WHATSAPP = 'https://wa.me/5492235551234'; // TODO: reemplazar por el
 
 /* ══ V2.114.0 — Actualizar / Instalar app / Novedades (skill bims-app-shell) ══
    APP_VERSION tiene que coincidir con la del footer del sidebar y VERSIONES_CHANGELOG. */
-window.APP_VERSION = '2.114.0';
+window.APP_VERSION = '2.115.0';
 window.APP_SHELL_PREFIJO = 'bims-erp';
 window.NOVEDADES = {
+  '2.115.0': [
+    { icono:'🛒', titulo:'Vendé desde Ventas, sin abrir caja', texto:'En <b>Ventas</b> tocá <b>🛒 Nueva venta</b>: es la misma pantalla de la caja (lista, grilla, categorías, carrito y medio de pago) pero sin turnos, sin PIN y sin cierre. Podés anotar por dónde entró la venta: Local, Web, WhatsApp o Instagram.' },
+    { icono:'📊', titulo:'Nueva pestaña «Caja» en Ventas', texto:'Muestra cuánto vendiste hoy, abierto por medio de pago y por origen. Con el filtro de fechas de siempre ves ayer, la semana, el mes o el rango que quieras.' },
+  ],
   '2.114.0': [
     { icono:'↻', ancla:'actualizar', titulo:'Botón «Actualizar»', texto:'Si algo se ve raro o no aparece lo último que te contamos, tocá <b>Actualizar</b>: limpia lo guardado en el navegador y trae la versión nueva del sistema. Es lo mismo que Ctrl+Shift+R, en un clic.' },
     { icono:'⬇', ancla:'instalar', titulo:'Instalá BIMS ERP como app', texto:'Con <b>Instalar app</b> queda con su ícono en la compu o en el celular y abre en su propia ventana, sin pestañas. En iPhone te explica cómo agregarla a inicio.' },
@@ -5596,7 +5601,7 @@ function ubic_form_leer(prefix){
 // primera que tenga algo cargado.
 function ubic_etiqueta_txt(producto, variante){
   if(!ubic_niveles_activos().length) return '';
-  var suc=(currentModule==='pos' && window._pos_caja && window._pos_caja.sucursalId) || ubic_sucursal_ref();
+  var suc=((currentModule==='pos'||pos_es_directa()) && window._pos_caja && window._pos_caja.sucursalId) || ubic_sucursal_ref();
   var filasP=producto.stockSucursales||[], filasV=(variante&&variante.stockSucursales)||[];
   if(!suc){
     var conAlgo=function(f){ return f.pasillo||f.estante||f.cajon; };
@@ -5966,20 +5971,80 @@ MODULES.ventas = async function(){
   try {
     // KPIs calculados en SQL (endpoint dedicado /ordenes-venta/kpis) en vez de traer hasta 10.000
     // órdenes completas al navegador solo para sumar 3 números.
-    window._ventasTab='ovs';
-    await ventas_kpis_cargar();
+    window._pos_directa=false;
+    window._ventasTab='resumen';
+    await Promise.all([ventas_kpis_cargar(), vres_cargar()]);
     inf_init('ventas-ovs', { url:'/api/v1/ordenes-venta', limit:50, extraQS: ventas_ovs_qs() });
     await inf_cargar_pagina('ventas-ovs');
 
     main.innerHTML=pageHeader('Ventas','',
-      '<button class="btn btn-primary" onclick="modal_ov_nuevo()">+ Nueva venta</button>')
+      '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-ghost" onclick="modal_ov_nuevo()" title="Pedido de un cliente para preparar y despachar">+ Nuevo pedido</button>'
+      +'<button class="btn btn-primary" onclick="venta_directa_abrir()" title="Vender y cobrar ahora, como en la caja">🛒 Nueva venta</button></div>')
       +'<div class="tabs-bar">'
+      +'<button class="tab-btn active" onclick="ventas_tab(this,\'resumen\')">🛒 Caja</button>'
       +'<button class="tab-btn" onclick="ventas_tab(this,\'dashboard\')">Dashboard</button>'
-      +'<button class="tab-btn active" onclick="ventas_tab(this,\'ovs\')">Órdenes de venta</button>'
+      +'<button class="tab-btn" onclick="ventas_tab(this,\'ovs\')">Órdenes de venta</button>'
       +'<button class="tab-btn" onclick="ventas_tab(this,\'hist\')">Historial de ventas</button></div>'
-      +'<div id="ventas-content">'+ventas_ovs_seccion_html()+'</div>';
+      +'<div id="ventas-content">'+vres_html()+'</div>';
   } catch(e){document.getElementById('main').innerHTML='<div class="error-state">Error: '+e.message+'</div>';}
 };
+/* ── V2.115.0 Ventas > Caja (pestaña "resumen"): "la caja siempre a la vista" sin turnos ni cierres. Usa el filtro
+   de fecha único (fechaf) con clave propia 'vresumen' y default HOY (el día corta a las 23:59:59);
+   abre lo vendido por medio de pago y por origen. Datos: GET /tickets/resumen. ── */
+var VENTA_ORIGENES_DEFAULT=['Local','Web','WhatsApp','Instagram'];
+function venta_origenes_de_kv(kv){
+  var r=(kv||[]).find(function(x){return x.clave==='ventas.origenes';});
+  var l=r&&r.valor?String(r.valor).split(',').map(function(x){return x.trim();}).filter(Boolean):[];
+  return l.length?l:VENTA_ORIGENES_DEFAULT.slice();
+}
+function venta_origen_select_html(){
+  var ult=localStorage.getItem('nexo-venta-origen')||'';
+  return '<select id="pos-origen" onchange="localStorage.setItem(\'nexo-venta-origen\',this.value)" title="¿Por dónde entró esta venta? (para las métricas del Resumen)" style="width:100%;background:var(--input-bg);border:1px solid var(--border);border-radius:8px;color:var(--text);padding:9px;font-size:13px;margin-bottom:8px">'
+    +'<option value="">Origen: sin indicar</option>'
+    +(window._pos_origenes||VENTA_ORIGENES_DEFAULT).map(function(o){var v=String(o).replace(/"/g,'');return '<option value="'+v+'"'+(v===ult?' selected':'')+'>Origen: '+v+'</option>';}).join('')
+    +'</select>';
+}
+async function vres_cargar(){
+  if(!window._fechaF || !window._fechaF.vresumen) fechaf_html('vresumen','vres_fecha_cambio',{def:'hoy'});
+  var qs=fechaf_qs('vresumen')+(viewSucursalId?'&sucursalId='+encodeURIComponent(viewSucursalId):'');
+  window._vres=await apiGet('/api/v1/tickets/resumen'+(qs?'?'+qs.replace(/^&/,''):'')).catch(function(){return null;});
+}
+async function vres_fecha_cambio(){
+  await vres_cargar();
+  var cont=document.getElementById('ventas-content');
+  if(cont && window._ventasTab==='resumen') cont.innerHTML=vres_html();
+}
+function vres_medio_label(clave){
+  if(clave==='SIN_DATO') return 'Sin dato';
+  if(clave.indexOf('OTRO:')===0) return clave.slice(5)||'Otro';
+  return medioPago_codigo_label(clave);
+}
+function vres_tabla_html(titulo, filas, labelFn, total){
+  if(!filas.length) return '<div class="card" style="padding:16px"><div style="font-weight:700;margin-bottom:6px">'+titulo+'</div><div style="color:var(--text2);font-size:13px">Sin ventas en este período.</div></div>';
+  return '<div class="card" style="padding:16px"><div style="font-weight:700;margin-bottom:10px">'+titulo+'</div>'
+    +filas.map(function(f){
+      var pct=total?Math.max(0,Math.round(f.monto/total*100)):0;
+      return '<div style="margin-bottom:10px"><div style="display:flex;justify-content:space-between;gap:8px;font-size:13px"><span>'+labelFn(f.clave)+' <span style="color:var(--text2)">· '+f.cantidad+'</span></span><strong>'+fmtPeso(f.monto)+'</strong></div>'
+        +'<div style="height:6px;background:var(--surface2);border-radius:4px;margin-top:4px;overflow:hidden"><div style="height:100%;width:'+pct+'%;background:var(--accent,#6c7bff)"></div></div></div>';
+    }).join('')+'</div>';
+}
+function vres_html(){
+  var r=window._vres;
+  var barra='<div style="display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-bottom:12px"><div>'+fechaf_html('vresumen','vres_fecha_cambio',{def:'hoy'})+'</div>'
+    +'<button class="btn btn-primary" onclick="venta_directa_abrir()">🛒 Vender</button></div>';
+  if(!r) return barra+'<div class="error-state">No se pudo cargar el resumen.</div>';
+  return barra
+    +'<div class="kpi-row">'
+    +kpi('Vendido',fmtPeso(r.total),r.notasCredito?('incluye '+fmtPeso(r.notasCredito)+' de devoluciones'):'','up')
+    +kpi('Ventas',''+r.ventas,'comprobantes','info')
+    +kpi('Ticket promedio',fmtPeso(r.ventas?(r.total-r.notasCredito)/r.ventas:0),'por venta','info')
+    +kpi('Facturado',fmtPeso(r.facturado),'con factura electrónica','info')
+    +'</div>'
+    +'<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px;margin-top:12px">'
+    +vres_tabla_html('Por medio de pago', r.porMedio, vres_medio_label, r.total)
+    +vres_tabla_html('Por origen', r.porOrigen, function(c){return c;}, r.total)
+    +'</div>';
+}
 // Período de Ventas: una sola clave 'ventas' para Dashboard, Órdenes de venta e Historial.
 function ventas_ovs_qs(){ return fechaf_qs('ventas')+(viewSucursalId?'&sucursalId='+encodeURIComponent(viewSucursalId):''); }
 async function ventas_kpis_cargar(){
@@ -6033,6 +6098,7 @@ async function ventas_tab(btn,tab){
   btn.classList.add('active');
   window._ventasTab=tab;
   var cont=document.getElementById('ventas-content');
+  if(tab==='resumen'){ cont.innerHTML=vres_html(); return; }
   if(tab!=='hist' && window._ventasDirty){ await ventas_fecha_cambio(); return; }
   if(tab==='dashboard'){ cont.innerHTML=ventas_dashboard_html(); return; }
   if(tab==='ovs'){ cont.innerHTML=ventas_ovs_seccion_html(); return; }
@@ -11370,7 +11436,15 @@ function medioPago_label_ticket(t){
   }
   return t.medioPago?medioPago_codigo_label(t.medioPago,t.medioPagoDetalle):'—';
 }
-MODULES.pos = async function(){
+MODULES.pos = function(){ return pos_cargar({}); };
+// V2.115.0 — Venta directa: la MISMA pantalla de Caja (lista/ecomm/grilla/categorías + carrito +
+// medio de pago) abierta desde Ventas, sin turno de caja: sin legajo/fichaje, sin PIN y sin cierre.
+// Pensado para empresas sin local a la calle (ej. venden por web/WhatsApp/IG y a mayoristas).
+function venta_directa_abrir(){ return pos_cargar({directa:true}); }
+function pos_es_directa(){ return !!(window._pos_directa && currentModule==='ventas'); }
+async function pos_cargar(opts){
+  opts=opts||{};
+  window._pos_directa=!!opts.directa;
   var main=document.getElementById('main');
   main.innerHTML='<div class="loading-state"><div class="loading-icon">'+ICON_SPIN+'</div>Cargando...</div>';
   try {
@@ -11378,7 +11452,7 @@ MODULES.pos = async function(){
       apiList('/api/v1/productos?limit=500&activo=true&ubicSucursalId=auto'),
       apiList('/api/v1/clientes?limit=200&activo=true'),
       apiGet('/api/v1/configuracion/sucursales').catch(function(){return [];}),
-      apiGet('/api/v1/caja/actual').catch(function(){return null;}),
+      opts.directa ? Promise.resolve(null) : apiGet('/api/v1/caja/actual').catch(function(){return null;}),
       apiGet('/api/v1/configuracion/kv').catch(function(){return [];}),
       apiList('/api/v1/categorias').catch(function(){return [];}),
       apiGet('/api/v1/configuracion/pos-layout').catch(function(){return {anchoCaja:null};}),
@@ -11389,6 +11463,12 @@ MODULES.pos = async function(){
     window._variante_campos=camposVariante;
     window._pos_listas=listasPrecio||[];
     ubic_config_de_kv(kv);
+    if(opts.directa){
+      // Sin turno: una "caja" virtual sin id. Vende de la sucursal elegida arriba (o la primera).
+      var sucDir=viewSucursalId || ((sucs||[])[0]&&sucs[0].id) || null;
+      caja={id:null, sucursalId:sucDir, montoApertura:0, directa:true};
+      window._pos_origenes=venta_origenes_de_kv(kv);
+    }
     // La caja vende de SU sucursal: el stock (y la ubicación) que se ve en el PoS es el de esa sucursal.
     if(caja && caja.sucursalId && (sucs||[]).length>1){
       prods = await apiList('/api/v1/productos?limit=500&activo=true&sucursalId='+encodeURIComponent(caja.sucursalId)+'&ubicSucursalId='+encodeURIComponent(caja.sucursalId)).then(stock_aplicar_vista).catch(function(){return prods;});
@@ -11692,7 +11772,9 @@ function pos_render(prods,cls){
     // botones bajan a su propia línea y el texto se trunca con "…" en una sola (ver más abajo)
     // en vez de partirse.
     '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px">'
-    +'<div style="font-size:12px;color:var(--text2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1">🏬 '+(suc?suc.nombre:'Sucursal')+' · Caja abierta con '+fmtPesoCaja(window._pos_caja.montoApertura)+(window._pos_caja.empleado?(' · 👤 '+window._pos_caja.empleado.nombre):'')+'</div>'
+    +(pos_es_directa()
+      ? '<div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1"><button class="btn btn-ghost btn-sm" onclick="MODULES.ventas()">‹ Volver a Ventas</button><div style="font-size:12px;color:var(--text2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">🛒 Venta directa'+(suc?' · 🏬 '+suc.nombre:'')+'</div></div>'
+      : '<div style="font-size:12px;color:var(--text2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1">🏬 '+(suc?suc.nombre:'Sucursal')+' · Caja abierta con '+fmtPesoCaja(window._pos_caja.montoApertura)+(window._pos_caja.empleado?(' · 👤 '+window._pos_caja.empleado.nombre):'')+'</div>')
     +'<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">'
     // Switch de moneda propio de Caja/PoS, INDEPENDIENTE del switch general (ver
     // moneda_vista_caja_toggle) — pedido explícito: la app puede estar en USD y la caja
@@ -11700,10 +11782,11 @@ function pos_render(prods,cls){
     +'<div title="Moneda de esta pantalla (independiente del resto de la app)">'
     +switch2_html('monedaCaja','🇦🇷 AR$','🇺🇸 U$D', vistaMonedaCaja()==='USD', 'moneda_vista_caja_toggle')
     +'</div>'
-    +(currentUser.rol==='admin'?'<button class="btn btn-ghost btn-sm" onclick="pos_ver_historial_caja()" title="Historial de caja (en Finanzas)">📋 Historial</button>':'')
-    +'<button class="btn btn-ghost btn-sm" onclick="pos_buscar_venta_abrir()">🔍 Buscar venta</button>'
-    +'<button class="btn btn-ghost btn-sm" onclick="pos_nc_abrir()">↩️ Nota de crédito</button>'
-    +'<button class="btn btn-ghost btn-sm" onclick="pos_confirmar_cerrar_caja()">Cerrar caja</button>'
+    +(pos_es_directa() ? '<button class="btn btn-ghost btn-sm" onclick="pos_buscar_venta_abrir()">🔍 Buscar venta</button>' :
+      (currentUser.rol==='admin'?'<button class="btn btn-ghost btn-sm" onclick="pos_ver_historial_caja()" title="Historial de caja (en Finanzas)">📋 Historial</button>':'')
+      +'<button class="btn btn-ghost btn-sm" onclick="pos_buscar_venta_abrir()">🔍 Buscar venta</button>'
+      +'<button class="btn btn-ghost btn-sm" onclick="pos_nc_abrir()">↩️ Nota de crédito</button>'
+      +'<button class="btn btn-ghost btn-sm" onclick="pos_confirmar_cerrar_caja()">Cerrar caja</button>')
     +'</div>'
     +'</div>'
     +'<div class="pos-layout" id="pos-layout"'+(pos_layout_grid_template()?' style="grid-template-columns:'+pos_layout_grid_template()+'"':'')+'>'
@@ -11717,7 +11800,7 @@ function pos_render(prods,cls){
     // Solo visible en mobile (ver CSS .pos-caja-volver) — cuando el carrito se abre a pantalla
     // completa (ver pos_cart_toggle_mobile) hace falta una forma de volver al catálogo.
     +'<button type="button" class="pos-caja-volver" onclick="pos_cart_toggle_mobile(false)">‹ Volver al catálogo</button>'
-    +'<div class="pos-caja-title">🏧 Caja</div>'
+    +'<div class="pos-caja-title">'+(pos_es_directa()?'🛒 Venta':'🏧 Caja')+'</div>'
     +'<div id="pos-items" class="pos-items"></div>'
     +'<div class="pos-caja-footer">'
     +'<div id="pos-descuento-row"></div>'
@@ -11744,6 +11827,7 @@ function pos_render(prods,cls){
     +'<select id="pos-cl" onchange="pos_cliente_change()" style="display:none"><option value="">Consumidor final</option>'+clOpts+'</select>'
     +'<div id="pos-cl-puntos" style="font-size:11px;color:var(--text2);margin-bottom:8px"></div>'
     +pos_lista_select_html()
+    +(pos_es_directa()?venta_origen_select_html():'')
     +'<select id="pos-pago" style="width:100%;background:var(--input-bg);border:1px solid var(--border);border-radius:8px;color:var(--text);padding:9px;font-size:13px;margin-bottom:8px">'+pos_medios_pago_options_html()+'</select>'
     +'<label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text2);margin-bottom:8px;cursor:pointer"><input type="checkbox" id="pos-pago-split-chk" onchange="pos_pago_split_toggle()"/> Dividir en 2 métodos de pago</label>'
     +'<div id="pos-pago-split-wrap" style="display:none;margin-bottom:8px">'
@@ -11758,7 +11842,7 @@ function pos_render(prods,cls){
     +'<div id="pos-pago-split-info" style="font-size:11px;color:var(--text2)"></div>'
     +'</div>'
     +'<button class="btn btn-primary" style="width:100%;padding:14px;font-size:1rem" onclick="pos_cobrar()">✅ Cobrar</button>'
-    +'<button class="btn btn-ghost" style="width:100%;margin-top:8px" onclick="pos_limpiar()">🗑 Limpiar caja</button>'
+    +'<button class="btn btn-ghost" style="width:100%;margin-top:8px" onclick="pos_limpiar()">🗑 '+(pos_es_directa()?'Vaciar carrito':'Limpiar caja')+'</button>'
     +'</div></div>'
     +'</div>'
     // Barra flotante del carrito — SOLO mobile (ver CSS .pos-cart-bar): con catálogos grandes,
@@ -12719,6 +12803,7 @@ function pos_price_subtotal_set_aplicar(idx,subtotalNuevo){
 // descuento total. `accion` es un closure que ya tiene capturados los valores que necesita —
 // no puede leer el DOM del modal anterior porque éste ya fue reemplazado por el de PIN.
 function pos_con_pin(accion){
+  if(pos_es_directa()){ accion(); return; }
   window._pos_pin_accion_pendiente=accion;
   openModal('<h3 class="modal-title">🔒 PIN requerido</h3>'
     +'<p style="color:var(--text2);font-size:13px;margin-bottom:12px">Esta acción necesita el PIN de seguridad configurado por un administrador.</p>'
@@ -12882,7 +12967,7 @@ function pos_pago_split_leer(){
 }
 function pos_cobrar(){
   if(!window._pos_carrito.length){showToast('Agregá productos primero','danger');return;}
-  if(!window._pos_caja){showToast('No hay una caja abierta','danger');return;}
+  if(!window._pos_caja && !pos_es_directa()){showToast('No hay una caja abierta','danger');return;}
   var clienteId=document.getElementById('pos-cl')?.value||'';
   if(pos_pago_split_activo()){
     var split=pos_pago_split_leer();
@@ -12980,7 +13065,7 @@ async function pos_cobrar_confirmar(efectivoInfo, pagosSplit){
   };
   var clienteId=document.getElementById('pos-cl')?.value||undefined;
   var medioPagoSel=pagosSplit?{medioPago:undefined,medioPagoDetalle:undefined}:pos_medio_pago_parsear(document.getElementById('pos-pago')?.value||'EFECTIVO');
-  var sucursalId=window._pos_caja.sucursalId;
+  var sucursalId=window._pos_caja.sucursalId||undefined;
   closeModal();
   var btn=document.querySelector('.pos-caja-footer .btn-primary');
   if(btn){ btn.disabled=true; btn.textContent='Procesando...'; }
@@ -12995,7 +13080,8 @@ async function pos_cobrar_confirmar(efectivoInfo, pagosSplit){
 
     var ticket=await apiPost('/api/v1/tickets',{
       ordenId:ov.id, clienteId:clienteId, sucursalId:sucursalId, listaPrecioId:pos_lista_para_venta(),
-      cajaSesionId:window._pos_caja.id, medioPago:medioPagoSel.medioPago, medioPagoDetalle:medioPagoSel.medioPagoDetalle,
+      cajaSesionId:window._pos_caja.id||undefined, origen:(pos_es_directa()&&document.getElementById('pos-origen')?document.getElementById('pos-origen').value:'')||undefined,
+      medioPago:medioPagoSel.medioPago, medioPagoDetalle:medioPagoSel.medioPagoDetalle,
       pagosSplit:pagosSplit||undefined,
       subtotal:t.netoSinIva, impuestos:t.ivaMonto, total:total,
       lineas:lineas.map(function(l){var o={productoId:l.productoId,descripcion:l.descripcion,cantidad:l.cantidad,precioUnit:l.precioUnit,precioCosto:l.precioCosto,subtotal:l.subtotal}; if(l.impuesto!=null) o.impuesto=l.impuesto; return o;}),
@@ -13815,7 +13901,7 @@ function nc_resultados_render(r){
 async function nc_cargar_recientes(){
   var lbl=document.getElementById('nc-resultados-label'); if(lbl) lbl.textContent='Últimas ventas de este turno:';
   var suc = viewSucursalId ? '&sucursalId='+encodeURIComponent(viewSucursalId) : '';
-  var r = await apiList('/api/v1/tickets?cajaSesionId='+encodeURIComponent(window._pos_caja.id)+'&limit=8'+suc).catch(function(){return [];});
+  var r = await apiList('/api/v1/tickets?'+(window._pos_caja.id?'cajaSesionId='+encodeURIComponent(window._pos_caja.id)+'&':'')+'limit=8'+suc).catch(function(){return [];});
   nc_resultados_render(r);
 }
 var _nc_search_timer=null;
@@ -13859,7 +13945,7 @@ function pos_buscar_venta_abrir(){
 }
 async function bv_cargar_recientes(){
   var suc = viewSucursalId ? '&sucursalId='+encodeURIComponent(viewSucursalId) : '';
-  var r = await apiList('/api/v1/tickets?cajaSesionId='+encodeURIComponent(window._pos_caja.id)+'&limit=8'+suc).catch(function(){return [];});
+  var r = await apiList('/api/v1/tickets?'+(window._pos_caja.id?'cajaSesionId='+encodeURIComponent(window._pos_caja.id)+'&':'')+'limit=8'+suc).catch(function(){return [];});
   bv_resultados_render(r);
 }
 function bv_resultados_render(r){
@@ -14723,6 +14809,12 @@ function cfg_tab_render(content, tab){
 // reescribe retroactivamente toda la historia vieja). Cada bump agrega una entrada arriba de
 // todo (más nueva primero) — además de loggear el detalle técnico en la memoria de siempre.
 var VERSIONES_CHANGELOG = [
+  { v:'2.115.0', fecha:'11/12/2026', cambios:[
+    'Ventas > 🛒 Nueva venta: se vende y cobra con la pantalla de la caja sin abrir turno (sin legajo, PIN ni cierre de caja). Ideal si no tenés local a la calle.',
+    'Cada venta puede llevar su origen (Local, Web, WhatsApp, Instagram) para ver por dónde vendés más.',
+    'Nueva pestaña «Caja» en Ventas: total vendido del período (hoy por defecto) por medio de pago y por origen, con el filtro de fechas de siempre.',
+    'El viejo «+ Nueva venta» de Ventas ahora se llama «+ Nuevo pedido» (pedidos de clientes para preparar y despachar).',
+  ]},
   { v:'2.114.0', fecha:'11/12/2026', cambios:[
     'Nuevo botón «Actualizar» arriba: trae la última versión del sistema limpiando lo guardado en el navegador (como Ctrl+Shift+R, en un clic).',
     'Nuevo botón «Instalar app»: BIMS ERP queda instalado en la compu o el celular con su ícono y abre en su propia ventana. En iPhone muestra cómo agregarlo a inicio.',

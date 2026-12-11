@@ -970,6 +970,8 @@ model Ticket {
   // único) y esto es la fuente de verdad; el arqueo de caja (POST /caja/:id/cerrar) reparte cada
   // pierna a su propio medio en vez de sumar el total entero a uno solo.
   pagosSplit       Json?
+  // De dónde vino la venta (Local, Web, WhatsApp, Instagram…) — métricas de venta directa, V2.115.0
+  origen           String?
 
   // Lista de precios con la que se cobró (nota interna, no se imprime en el ticket) — V2.108.0
   listaPrecioId     String?
