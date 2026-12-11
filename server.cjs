@@ -112,12 +112,14 @@ async function main() {
   app.get('/superadmin',async (req, reply) => reply.type('text/html').sendFile('superadmin/index.html'))
   // Manual de uso interno — sin link desde la landing ni desde el ERP, solo accesible por URL directa.
   app.get('/manual',    async (req, reply) => reply.type('text/html').sendFile('manual.html'))
-  app.get('/dashboard', async (req, reply) => reply.type('text/html').sendFile('dashboard.html'))
+  // V2.114.0: el HTML se revalida siempre (no-cache + ETag → 304 barato). Sin esto el navegador
+  // podía seguir usando un dashboard.html viejo después de un deploy (bugs "fantasma").
+  app.get('/dashboard', async (req, reply) => reply.header('Cache-Control', 'no-cache').type('text/html').sendFile('dashboard.html', { cacheControl: false }))
   // Catch-all para las URLs por sección (/dashboard/inventario, /dashboard/ventas, etc.) — el
   // routing real vive en el frontend (History API, ver showModule/ruta_a_modulo en dashboard.html),
   // acá solo hace falta servir el mismo HTML para que un bookmark/pestaña nueva/refresh funcione
   // en vez de tirar 404.
-  app.get('/dashboard/*', async (req, reply) => reply.type('text/html').sendFile('dashboard.html'))
+  app.get('/dashboard/*', async (req, reply) => reply.header('Cache-Control', 'no-cache').type('text/html').sendFile('dashboard.html', { cacheControl: false }))
 
   // ── API ─────────────────────────────────────────────────────
   const v1 = { prefix: '/api/v1' }
@@ -149,6 +151,16 @@ async function main() {
   await app.register(iaRoutes, v1)
   await app.register(imagenesRoutes, v1)
   await app.register(mediaPublicaRoutes)
+  // V2.114.0 — app instalable (PWA). Público: Chrome lo pide sin token.
+  app.get('/manifest.webmanifest', async (req, reply) => reply.header('Content-Type', 'application/manifest+json').header('Cache-Control', 'public, max-age=3600').send({
+    id: '/dashboard', name: 'BIMS ERP', short_name: 'BIMS ERP', description: 'Gestión de ventas, stock, caja y finanzas',
+    start_url: '/dashboard', scope: '/', display: 'standalone', background_color: '#07080F', theme_color: '#07080F', lang: 'es',
+    icons: [
+      { src: '/img/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+      { src: '/img/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+      { src: '/img/icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+    ],
+  }))
 
   app.get('/health', async () => ({
     status: 'ok', version: '2.0.0',

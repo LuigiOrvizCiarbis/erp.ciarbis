@@ -110,6 +110,16 @@ async function start() {
   await app.register(iaRoutes, v1)
   await app.register(imagenesRoutes, v1)
   await app.register(mediaPublicaRoutes)
+  // V2.114.0 — app instalable (PWA). Público: Chrome lo pide sin token.
+  app.get('/manifest.webmanifest', async (req, reply) => reply.header('Content-Type', 'application/manifest+json').header('Cache-Control', 'public, max-age=3600').send({
+    id: '/dashboard', name: 'BIMS ERP', short_name: 'BIMS ERP', description: 'Gestión de ventas, stock, caja y finanzas',
+    start_url: '/dashboard', scope: '/', display: 'standalone', background_color: '#07080F', theme_color: '#07080F', lang: 'es',
+    icons: [
+      { src: '/img/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+      { src: '/img/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+      { src: '/img/icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+    ],
+  }))
 
   app.get('/health', async () => ({
     status: 'ok',
