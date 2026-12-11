@@ -25,6 +25,7 @@
     "bcryptjs": "^2.4.3",
     "fastify": "^5.12.7",
     "fastify-plugin": "^6.0.1",
+    "node-forge": "^1.4.4",
     "nodemailer": "^10.6.3",
     "pino-pretty": "^13.2.0",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",

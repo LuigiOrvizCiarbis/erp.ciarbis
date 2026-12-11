@@ -2316,3 +2316,15 @@ model ImagenArchivo {
   @@index([tenantId])
   @@map("imagenes_archivos")
 }
+
+// ARCA: ticket de acceso de WSAA (dura 12 h; ARCA no da otro mientras haya uno vigente).
+// clave = "<entorno>:<servicio>", ej. "homologacion:wsfe". Global (es el certificado de Ciarbis).
+model ArcaToken {
+  clave  String   @id
+  token  String
+  sign   String
+  vence  DateTime
+  actuEn DateTime @updatedAt
+
+  @@map("arca_tokens")
+}
